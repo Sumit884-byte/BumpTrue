@@ -51,17 +51,26 @@ export function photoChecks(poses, stats, L = PHOTO_LIMITS) {
   add('one-person', poses.length === 1, 'block',
     'One person in the photo',
     poses.length === 0
-      ? 'We could not find a person. Use a photo of you standing, whole body in frame.'
+      ? 'We could not find a person. Use a photo of you standing and facing the camera.'
       : 'More than one person is in the photo. Use a photo of just you.');
 
   const lm = poses[0];
   if (lm) {
     const inside = (p) => p.x >= 0 && p.x <= stats.width && p.y >= 0 && p.y <= stats.height;
-    const needed = [LM.NOSE, LM.L_SHOULDER, LM.R_SHOULDER, LM.L_HIP, LM.R_HIP,
-      LM.L_KNEE, LM.R_KNEE, LM.L_ANKLE, LM.R_ANKLE];
-    const full = needed.every((i) => vis(lm[i]) >= L.minVis && inside(lm[i]));
-    add('full-body', full, 'block', 'Whole body in frame, head to feet',
-      'Part of your body is cut off. Step back so your head and feet are both in the photo.');
+    // The shape check needs head to just below the hips (bump and hip lines).
+    // Feet are optional: without them only the height check is skipped. Most
+    // maternity photos are cropped at the thigh or knee, so requiring feet
+    // would turn most people away.
+    const upper = [LM.NOSE, LM.L_SHOULDER, LM.R_SHOULDER, LM.L_HIP, LM.R_HIP];
+    const tlen = (lm[LM.L_HIP].y + lm[LM.R_HIP].y) / 2 - (lm[LM.L_SHOULDER].y + lm[LM.R_SHOULDER].y) / 2;
+    const hipsClear = Math.max(lm[LM.L_HIP].y, lm[LM.R_HIP].y) + 0.2 * Math.max(tlen, 0) <= stats.height;
+    add('in-frame', upper.every((i) => vis(lm[i]) >= L.minVis && inside(lm[i])) && hipsClear, 'block',
+      'Head to hips in frame',
+      'Part of your body is cut off. Step back so your head, bump and hips are all in the photo.');
+    const legs = [LM.L_KNEE, LM.R_KNEE, LM.L_ANKLE, LM.R_ANKLE];
+    add('feet', legs.every((i) => vis(lm[i]) >= L.minVis && inside(lm[i])), 'warn',
+      'Feet in frame, so we can also check your height',
+      'Your feet are not in the photo, so we can check your bump and hips but not your height. Step back to include your feet.');
 
     const torso = [LM.L_SHOULDER, LM.R_SHOULDER, LM.L_HIP, LM.R_HIP]
       .every((i) => vis(lm[i]) >= L.torsoVis);

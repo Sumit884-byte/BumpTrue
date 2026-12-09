@@ -31,15 +31,24 @@ test('a good photo passes', () => {
   assert.ok(r.checks.every((c) => c.ok));
 });
 
-test('no person, two people, cut-off feet and side view are blocked', () => {
+test('no person, two people, cut-off hips and side view are blocked', () => {
   assert.equal(photoChecks([], goodStats).ok, false);
   assert.equal(photoChecks([pose(), pose()], goodStats).ok, false);
-  const cut = photoChecks([pose({ [LM.L_ANKLE]: { y: 1600 }, [LM.R_ANKLE]: { y: 1600 } })], goodStats);
-  assert.equal(cut.checks.find((c) => c.id === 'full-body').ok, false);
+  const short = { ...goodStats, height: 740 }; // cropped just below the hip joints
+  const cut = photoChecks([pose()], short);
+  assert.equal(cut.ok, false);
+  assert.equal(cut.checks.find((c) => c.id === 'in-frame').ok, false);
   const side = photoChecks([pose({ [LM.L_SHOULDER]: { x: 495 }, [LM.R_SHOULDER]: { x: 505 } })], goodStats);
   assert.equal(side.checks.find((c) => c.id === 'frontal').ok, false);
   const turned = photoChecks([pose({ [LM.L_SHOULDER]: { z: -300 }, [LM.R_SHOULDER]: { z: 100 } })], goodStats);
   assert.equal(turned.checks.find((c) => c.id === 'frontal').ok, false);
+});
+
+test('feet out of frame warn but are not blocked', () => {
+  // Typical maternity photo: cropped at the knees; MediaPipe still guesses ankles.
+  const r = photoChecks([pose({ [LM.L_ANKLE]: { y: 1600, visibility: 0.7 }, [LM.R_ANKLE]: { y: 1600, visibility: 0.7 } })], goodStats);
+  assert.equal(r.ok, true);
+  assert.equal(r.checks.find((c) => c.id === 'feet').level, 'warn');
 });
 
 test('dark or blurry photos warn but are not blocked', () => {

@@ -14,7 +14,7 @@
       <h2>Slimming sweep</h2>
       <p class="hint">Choose consented adult photos. For each one we make copies slimmed by 0–25% and run the shape check on every pair. A good threshold passes 0–3%, warns around 5–8%, and fails 10% and above.</p>
       <label class="field">Photos <input type="file" id="sweep-files" accept="image/*" multiple></label>
-      <table class="cal-table"><thead><tr><th>Photo</th><th>Slimmed</th><th>Bump</th><th>Hips</th><th>Height/shoulders</th><th>Verdict</th></tr></thead><tbody id="sweep-body"></tbody></table>
+      <table class="cal-table"><thead><tr><th>Photo</th><th>Slimmed</th><th>Bump</th><th>Hips</th><th>Height</th><th>Verdict</th></tr></thead><tbody id="sweep-body"></tbody></table>
     </section>
     <section class="card">
       <h2>Real pair</h2>
@@ -31,14 +31,20 @@
     import { compareShape, chooseLegRef, THRESHOLDS } from './js/core/shape.js';
     import { slimWarp } from './js/sim.js';
 
-    const pct = (v) => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%`;
+    const pct = (v) => (v == null ? 'skipped' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%`);
     const td = (t) => { const c = document.createElement('td'); c.textContent = t; return c; };
 
     async function compare(aCanvas, aAn, bCanvas) {
       const bAn = await analyze(bCanvas);
       if (!bAn.raw.length) return null;
       const legRef = chooseLegRef(aAn.raw[0], bAn.raw[0]);
-      return compareShape(measureOf(aAn, legRef), measureOf(bAn, legRef));
+      const before = measureOf(aAn, legRef);
+      const after = measureOf(bAn, legRef);
+      // Raw numbers for offline analysis (read by scripted calibration runs).
+      const keep = ({ shoulderW, bellyW, hipW, torsoLen, legLen, bodyHeight, frame, ratios }) => ({ shoulderW, bellyW, hipW, torsoLen, legLen, bodyHeight, frame, ratios });
+      const legVis = (an) => [25, 26, 27, 28].map((i) => +(an.raw[0][i].visibility ?? 1).toFixed(2));
+      (window.__cal ||= []).push({ legRef, visA: legVis(aAn), visB: legVis(bAn), before: keep(before), after: keep(after) });
+      return compareShape(before, after);
     }
 
     document.querySelector('#sweep-files').addEventListener('change', async (e) => {
@@ -66,18 +72,22 @@
       body.append(tr);
     });
 
+    let pairRun = 0;
     async function runPair() {
       const [a, b] = ['#pair-a', '#pair-b'].map((s) => document.querySelector(s).files[0]);
       if (!a || !b) return;
+      const run = ++pairRun; // changing either input starts a new run; only the latest may write
       const out = document.querySelector('#pair-out');
+      out.replaceChildren();
       const ac = await fileToCanvas(a);
       const an = await analyze(ac);
       const cmp = await compare(ac, an, await fileToCanvas(b));
+      if (run !== pairRun) return;
       if (!cmp) { out.textContent = 'No person found in the result.'; return; }
       out.replaceChildren(...cmp.checks.map((c) => {
         const li = document.createElement('li');
         li.className = c.status === 'pass' ? 'ok' : c.status;
-        li.textContent = `${c.message} (${c.before.toFixed(3)} → ${c.after.toFixed(3)})`;
+        li.textContent = c.before == null ? c.message : `${c.message} (${c.before.toFixed(3)} → ${c.after.toFixed(3)})`;
         return li;
       }));
       const v = document.createElement('li'); v.textContent = `Verdict: ${cmp.verdict}. ${cmp.notes.join(' ')}`; out.append(v);

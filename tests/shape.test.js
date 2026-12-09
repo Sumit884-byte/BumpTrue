@@ -108,10 +108,54 @@ test('same ratios at a different photo scale pass', () => {
   assert.equal(cmp.verdict, 'pass');
 });
 
+const norm = (lm) => lm.map((p) => ({ ...p, x: p.x / W, y: p.y / H }));
+
 test('chooseLegRef falls back to knees when ankles are hidden', () => {
-  const a = landmarks();
-  const b = landmarks();
+  const a = norm(landmarks());
+  const b = norm(landmarks());
   b[LM.L_ANKLE] = { ...b[LM.L_ANKLE], visibility: 0.1 };
   assert.equal(chooseLegRef(a, a), 'ankle');
   assert.equal(chooseLegRef(a, b), 'knee');
+});
+
+test('chooseLegRef ignores "visible" ankles outside the photo', () => {
+  const a = norm(landmarks());
+  const b = norm(landmarks());
+  for (const i of [LM.L_ANKLE, LM.R_ANKLE]) b[i] = { ...b[i], y: 1.12, visibility: 0.75 };
+  assert.equal(chooseLegRef(a, b), 'knee');
+});
+
+test('chooseLegRef gives up when knees are hidden too', () => {
+  const a = norm(landmarks());
+  const b = norm(landmarks());
+  for (const i of [LM.L_ANKLE, LM.R_ANKLE, LM.L_KNEE]) b[i] = { ...b[i], visibility: 0.1 };
+  assert.equal(chooseLegRef(a, b), null);
+});
+
+test('legs out of frame: height is skipped, not guessed', () => {
+  const before = measureBody(landmarks(), mask(), { legRef: null });
+  const after = measureBody(landmarks({ legScale: 1.4 }), mask(), { legRef: null });
+  const cmp = compareShape(before, after);
+  const h = cmp.checks.find((c) => c.key === 'height');
+  assert.equal(h.status, 'skip');
+  assert.equal(cmp.verdict, 'pass');
+});
+
+test('a garment that moves the shoulder landmarks does not fake a narrower body', () => {
+  // Real try-on (non-pregnant, body unchanged): shoulder landmarks moved 7.5%
+  // wider under the dress's seams. Dividing by shoulder width alone warned.
+  const lm = landmarks();
+  lm[LM.L_SHOULDER] = { ...lm[LM.L_SHOULDER], x: 292.5 };
+  lm[LM.R_SHOULDER] = { ...lm[LM.R_SHOULDER], x: 507.5 };
+  const cmp = compareShape(measureBody(landmarks(), mask()), measureBody(lm, mask()));
+  assert.equal(cmp.verdict, 'pass', JSON.stringify(cmp.checks.map((c) => [c.key, c.change])));
+});
+
+test('an erased bump fails even when the shoulders shift a little', () => {
+  // Real Clothsy result on a pregnant photo: bump outline −15%, shoulders −4%.
+  const lm = landmarks();
+  lm[LM.L_SHOULDER] = { ...lm[LM.L_SHOULDER], x: 304 };
+  lm[LM.R_SHOULDER] = { ...lm[LM.R_SHOULDER], x: 496 };
+  const cmp = compareShape(measureBody(landmarks(), mask()), measureBody(lm, mask({ bumpW: 238 })));
+  assert.equal(cmp.checks.find((c) => c.key === 'belly').status, 'fail');
 });

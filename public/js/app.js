@@ -268,7 +268,8 @@ function renderResult(attempts) {
   const maskW = (an) => an.masks[0]?.width || an.width;
 
   if (cmp.verdict === 'pass') {
-    showVerdict('pass', 'Your shape was kept', 'We measured your bump, hips and proportions on your photo and on the preview. They match.');
+    const height = cmp.checks.some((c) => c.key === 'height' && c.status !== 'skip');
+    showVerdict('pass', 'Your shape was kept', `We measured the width of your bump and hips${height ? ' and your height' : ''} on your photo and on the preview. They match. A front view can't show how far your bump sticks out, so under a loose garment, check that it still looks like you.`);
   } else if (cmp.verdict === 'warn') {
     showVerdict('warn', 'Shown with a warning', 'We measured a small change. Look closely before relying on this preview.');
   } else {
@@ -293,10 +294,11 @@ function renderResult(attempts) {
   $('#figures').replaceChildren(...figs);
   if (state.dev) window.__bt = { attempts };
 
+  const ICON = { pass: '✓', warn: '!', fail: '✕', skip: '–' };
   $('#shape-checks').replaceChildren(...cmp.checks.map((c) => el('li', { class: c.status === 'pass' ? 'ok' : c.status },
-    el('span', { class: 'ico', 'aria-hidden': 'true' }, c.status === 'pass' ? '✓' : c.status === 'warn' ? '!' : '✕'),
+    el('span', { class: 'ico', 'aria-hidden': 'true' }, ICON[c.status]),
     el('span', {}, c.message),
-    el('span', { class: 'nums' }, `${c.before.toFixed(2)} → ${c.after.toFixed(2)}`))));
+    el('span', { class: 'nums' }, c.before == null ? '' : `${c.before.toFixed(2)} → ${c.after.toFixed(2)}`))));
   $('#shape-notes').textContent = cmp.notes.join(' ');
 
   const t = last.res.timing;

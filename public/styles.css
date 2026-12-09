@@ -76,6 +76,8 @@ small { color: var(--muted); font-weight: 400; }
 .checks .ok .ico { background: var(--ok-soft); color: var(--ok); }
 .checks .warn .ico { background: var(--warn-soft); color: var(--warn); }
 .checks .block .ico, .checks .fail .ico { background: var(--bad-soft); color: var(--bad); }
+.checks .skip { color: var(--muted); }
+.checks .skip .ico { background: var(--line); color: var(--muted); }
 .checks .nums { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .progress { display: flex; align-items: center; gap: 14px; padding: 14px; background: var(--brand-soft); border-radius: var(--radius); }

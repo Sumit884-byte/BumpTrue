@@ -17,7 +17,9 @@ export const LM = {
 
 // Relative change limits. A drop (after smaller than before) beyond `fail` means
 // the AI reshaped her. Small changes fall in a warning band, not a hard fail.
-// Tune with /calibrate.html before spending credits.
+// Calibrated with /calibrate.html on openly licensed photos of pregnant women
+// (see README "Calibration"): a Clothsy try-on that erased a bump measured −15%;
+// garment-only changes stayed within −2%…+45% (loose garments only add width).
 export const THRESHOLDS = {
   belly: { warn: 0.05, fail: 0.10 },
   hip: { warn: 0.05, fail: 0.10 },
@@ -93,12 +95,18 @@ function percentileRow(rows, p) {
   return sorted[Math.min(sorted.length - 1, Math.floor(p * (sorted.length - 1)))];
 }
 
-// Pick the leg reference both images can use, so torso/leg is comparable.
+// Pick the leg reference every image shows clearly: ankles, else knees, else
+// null (legs out of frame or hidden), in which case height is not checked.
+// A guessed joint outside the photo moves 10–20% between images, which would
+// raise false alarms. MediaPipe can report 0.6–0.75 visibility for ankles cut
+// off by the frame, so the point must also lie inside the image.
+// Takes MediaPipe's normalised landmarks (0..1).
 export function chooseLegRef(...landmarkSets) {
-  const anklesOk = landmarkSets.every(
-    (lm) => vis(lm[LM.L_ANKLE]) > 0.5 && vis(lm[LM.R_ANKLE]) > 0.5,
-  );
-  return anklesOk ? 'ankle' : 'knee';
+  const ok = (p) => vis(p) > 0.5 && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1;
+  const seen = (a, b) => landmarkSets.every((lm) => ok(lm[a]) && ok(lm[b]));
+  if (seen(LM.L_ANKLE, LM.R_ANKLE)) return 'ankle';
+  if (seen(LM.L_KNEE, LM.R_KNEE)) return 'knee';
+  return null;
 }
 
 // landmarks: pixel coords in the mask's frame. mask: {width, height, data (0..1)}.
@@ -109,16 +117,17 @@ export function measureBody(landmarks, mask, { legRef = 'ankle' } = {}) {
   const rh = landmarks[LM.R_HIP];
   const sMid = mid(ls, rs);
   const hMid = mid(lh, rh);
-  const legEnd = legRef === 'ankle'
-    ? mid(landmarks[LM.L_ANKLE], landmarks[LM.R_ANKLE])
-    : mid(landmarks[LM.L_KNEE], landmarks[LM.R_KNEE]);
+  const legEnd = legRef === 'ankle' ? mid(landmarks[LM.L_ANKLE], landmarks[LM.R_ANKLE])
+    : legRef === 'knee' ? mid(landmarks[LM.L_KNEE], landmarks[LM.R_KNEE])
+      : null;
 
   const shoulderW = dist(ls, rs);
   const torsoLen = hMid.y - sMid.y;
-  const legLen = legEnd.y - hMid.y;
-  if (shoulderW <= 0 || torsoLen <= 0 || legLen <= 0) {
+  const legLen = legEnd ? legEnd.y - hMid.y : null;
+  if (shoulderW <= 0 || torsoLen <= 0 || (legEnd && legLen <= 0)) {
     throw new Error('Body landmarks are not upright; cannot measure.');
   }
+  const bodyHeight = legEnd ? legEnd.y - sMid.y : null;
 
   // An arm resting against the side (or a hand on the hip) merges into the
   // person mask and would count as body width. Clip the run at the arm.
@@ -144,19 +153,20 @@ export function measureBody(landmarks, mask, { legRef = 'ankle' } = {}) {
 
   return {
     legRef,
+    frame: { width: mask.width, height: mask.height },
     shoulderW,
     bellyW: belly.w,
     hipW: hip.w,
     torsoLen,
     legLen,
-    bodyHeight: legEnd.y - sMid.y,
+    bodyHeight,
     ratios: {
       belly: belly.w / shoulderW,
       hip: hip.w / shoulderW,
       // Shoulders and feet stay visible whatever the garment, unlike hip and
       // knee joints under a dress, so this is the robust "made her taller" check.
-      height: (legEnd.y - sMid.y) / shoulderW,
-      torsoLeg: torsoLen / legLen, // informational only
+      height: bodyHeight ? bodyHeight / shoulderW : null,
+      torsoLeg: legLen ? torsoLen / legLen : null, // informational only
     },
     // For drawing the measurement lines on screen.
     lines: {
@@ -168,14 +178,44 @@ export function measureBody(landmarks, mask, { legRef = 'ankle' } = {}) {
 }
 
 const pct = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(Math.round(v * 100))}%`;
+const median = (xs) => {
+  const v = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(v.length / 2);
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+};
+
+// How much bigger (>1) or smaller (<1) the person is drawn in `after` than in
+// `before`, from several independent cues. No single cue is trusted: a dress's
+// shoulder seams move the shoulder landmarks (we measured +7.5% on a real
+// try-on whose body was unchanged), a dress hides the hip joints, and legs can
+// be cut off. The median of the cues ignores one that a garment threw off.
+// Clothsy keeps the photo's framing, so when the aspect ratio matches the
+// frame width is a cue too.
+export function scaleCues(before, after) {
+  const cues = {
+    shoulders: after.shoulderW / before.shoulderW,
+    torso: after.torsoLen / before.torsoLen,
+  };
+  if (before.bodyHeight && after.bodyHeight && before.legRef === after.legRef) {
+    cues.height = after.bodyHeight / before.bodyHeight;
+  }
+  const fb = before.frame;
+  const fa = after.frame;
+  if (fb && fa && Math.abs(fa.width / fa.height - fb.width / fb.height) < 0.01 * (fb.width / fb.height)) {
+    cues.frame = fa.width / fb.width;
+  }
+  return cues;
+}
 
 // Compare before (her photo) with after (try-on result).
 export function compareShape(before, after, t = THRESHOLDS) {
   const checks = [];
   const notes = [];
+  const cues = scaleCues(before, after);
+  const scale = median(Object.values(cues));
 
-  const widthCheck = (key, label, limits) => {
-    const change = after.ratios[key] / before.ratios[key] - 1;
+  const widthCheck = (key, label, field, limits) => {
+    const change = after[field] / before[field] / scale - 1;
     let status = 'pass';
     let message = `${label} kept (${pct(change)})`;
     if (change <= -limits.fail) {
@@ -187,33 +227,42 @@ export function compareShape(before, after, t = THRESHOLDS) {
     } else if (change >= 0.08) {
       message = `${label} ${pct(change)} wider, most likely a loose garment`;
     }
-    checks.push({ key, label, before: before.ratios[key], after: after.ratios[key], change, status, message });
+    // Shown as width ÷ shoulder width, with the result put on the photo's scale.
+    const b = before.ratios[key];
+    checks.push({ key, label, before: b, after: b * (1 + change), change, status, message });
   };
 
-  widthCheck('belly', 'Bump width', t.belly);
-  widthCheck('hip', 'Hip width', t.hip);
+  widthCheck('belly', 'Bump width', 'bellyW', t.belly);
+  widthCheck('hip', 'Hip width', 'hipW', t.hip);
 
-  const h = after.ratios.height / before.ratios.height - 1;
-  let hStatus = 'pass';
-  let hMsg = `Height to shoulder width kept (${pct(h)})`;
-  const how = h > 0 ? 'taller or narrower-shouldered' : 'shorter or broader-shouldered';
-  if (Math.abs(h) >= t.height.fail) {
-    hStatus = 'fail';
-    hMsg = `Height to shoulder width changed ${pct(h)}: the AI made her ${how}`;
-  } else if (Math.abs(h) >= t.height.warn) {
-    hStatus = 'warn';
-    hMsg = `Height to shoulder width changed ${pct(h)}: small change, check it`;
+  if (cues.height) {
+    // Height against the frame when Clothsy kept it (the most stable cue),
+    // otherwise against shoulder width.
+    const ref = cues.frame && Math.abs(cues.frame / cues.shoulders - 1) < 0.15 ? cues.frame : cues.shoulders;
+    const h = cues.height / ref - 1;
+    let status = 'pass';
+    let message = `Height kept (${pct(h)})`;
+    const how = h > 0 ? 'taller' : 'shorter';
+    if (Math.abs(h) >= t.height.fail) {
+      status = 'fail';
+      message = `Height changed ${pct(h)}: the AI made her ${how}`;
+    } else if (Math.abs(h) >= t.height.warn) {
+      status = 'warn';
+      message = `Height changed ${pct(h)}: small change, check it`;
+    }
+    const b = before.ratios.height;
+    checks.push({ key: 'height', label: 'Height', before: b, after: b * (1 + h), change: h, status, message });
+    if (before.legRef === 'knee') notes.push('Your feet were not clear in both images, so height was measured to the knees.');
+  } else {
+    checks.push({
+      key: 'height', label: 'Height', before: null, after: null, change: null, status: 'skip',
+      message: 'Height not checked: your legs are not clearly visible in both images',
+    });
   }
-  checks.push({
-    key: 'height', label: 'Height to shoulders', before: before.ratios.height,
-    after: after.ratios.height, change: h, status: hStatus, message: hMsg,
-  });
-
-  if (before.legRef === 'knee') notes.push('Your feet were not clear in both images, so height was measured to the knees.');
 
   let verdict = 'pass';
   if (checks.some((c) => c.status === 'fail')) verdict = 'fail';
   else if (checks.some((c) => c.status === 'warn')) verdict = 'warn';
 
-  return { verdict, checks, notes };
+  return { verdict, checks, notes, scale, cues };
 }

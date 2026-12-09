@@ -8,12 +8,14 @@ Built for HackTheFashion Global'26 (track: Fashion for Everyone) on the Clothsy 
 ## What it does
 
 1. **Consent and privacy.** The shopper confirms she is an adult and agrees to her photo being used. Photos are held in server memory only for the session (30 min at most) and deleted when she presses *End session*. No due date or pregnancy data reaches the server.
-2. **Photo check (in the browser).** MediaPipe Pose checks for one person, the whole body in frame, a front-facing pose, a visible torso, lighting and sharpness. A bad photo is blocked before any credit is spent, with a plain fix ("Step back so your head and feet are both in the photo").
+2. **Photo check (in the browser).** MediaPipe Pose checks for one person, head to hips in frame, a front-facing pose, a visible torso, lighting and sharpness. A bad photo is blocked before any credit is spent, with a plain fix ("Step back so your head, bump and hips are all in the photo"). Feet are optional: most maternity photos are cropped at the thigh or knee, so without feet the app checks bump and hips and says it can't check height.
 3. **Try-on.** The server calls Clothsy. The API key never reaches the browser. Every call is timed (upload, render, download).
-4. **Shape check.** The app measures her photo and the result with pose landmarks plus a person mask, and compares scale-free ratios:
-   - bump width ÷ shoulder width (widest row of the lower torso)
-   - hip width ÷ shoulder width
-   - shoulders-to-feet height ÷ shoulder width (catches "made her taller or slimmer"). Shoulders and feet stay visible in any garment, unlike hip and knee joints under a dress.
+4. **Shape check.** The app measures her photo and the result with pose landmarks plus a person mask, and compares:
+   - bump width (widest row of the lower torso)
+   - hip width
+   - shoulders-to-feet height (catches "made her taller"), only when the feet or knees are clearly inside both images
+
+   Each is corrected for how large she is drawn in each image, using the median of several scale cues (shoulder width, torso length, height, frame width), so a garment that shifts one cue, such as a dress's shoulder seams, can't fake a change.
 5. **Decide.** On a pass it shows *"Your shape was kept"*. A small change shows the preview with a warning. On a fail it re-runs once with a tighter body crop, and if it fails again the preview is **hidden** with the reason.
 6. **Trimester size planner.** From a maternity size chart and her bust, under-bump and bump measurements, it shows the size that **fits now** and the size that **still fits at week 30/34/36/40**, plus roughly when the smaller size will get tight.
 7. **What the picture can't show.** Stretch, length on a growing bump, fabric weight, bump depth, colour, and the fact that a preview is not a fit guarantee.
@@ -25,7 +27,7 @@ Requires Node.js 22.9 or later. There are no npm dependencies.
 ```bash
 cp .env.example .env        # optional: add CLOTHSY_API_KEY for live try-ons
 npm start                   # downloads the body model once, then http://localhost:3000
-npm test                    # 22 unit and server tests
+npm test                    # 28 unit and server tests
 ```
 
 Without a key the app runs in **mock mode**: the "try-on" returns your own photo, so the whole flow works for free. A *Test tools* panel can simulate an AI that slims the body (on the first attempt only, or on every attempt), which shows the retry and hide paths.
@@ -64,12 +66,28 @@ size planner (pure JS, local only)
 
 ### Shape check details
 
-- Ratios, not pixels, so photo distance and resolution don't matter. A test checks this.
+- Scale-corrected, so photo distance and resolution don't matter. A test checks this. The scale is the median of four cues (shoulder width, torso length, height when the legs are visible, frame width when the aspect ratio matches; Clothsy keeps the photo's framing). On a real try-on the dress's shoulder seams moved the shoulder landmarks 7.5%, which used to raise a false warning on its own. Tests cover this.
 - The bump is measured as the 90th-percentile mask width between 45% and 95% of the way from shoulders to hips, so one stray row can't decide the result.
 - Only **narrowing** counts against the result. A loose dress that adds width is reported as "wider, most likely a loose garment", not as a failure.
-- Default limits: warn at 5% narrower, fail at 10% (height: 6% and 12% either way).
+- Default limits: warn at 5% narrower, fail at 10% (height: 6% and 12% either way). See *Calibration* below.
+- Height is only checked when both images clearly show the feet (or the knees) **inside the frame**. MediaPipe reports out-of-frame ankles as "visible" with confidence 0.6–0.75, and those guessed points moved 10–20% between images.
 - An arm resting against the side, or a hand on the hip, is clipped out of the width so it isn't counted as body.
 - Limits: a front photo shows bump *width*, not depth. Arms pressed to the sides add width at the hips, so the photo check asks for arms slightly away from the body.
+
+### Calibration
+
+Run on 5 openly licensed photos (Wikimedia Commons, CC BY / CC BY-SA; 4 of the women visibly pregnant) with `/calibrate.html`, plus 5 real Clothsy try-ons:
+
+| Test | Result |
+|---|---|
+| Simulated slimming 0–3% | passes (one photo warns at 3%) |
+| Simulated slimming 5–8% | mostly warns |
+| Simulated slimming 15–20% | fails on every front-facing photo |
+| Real try-ons where the body was kept (3 photos) | all pass (bump +4…+24%, hips −2…+44%) |
+| Real try-on that drew a straight dress over a bump | **fails** (bump −15%), preview hidden |
+| Same photo and garment, second run | Clothsy kept the outline width (bump +4%): passes |
+
+The last two rows are the honest limit: from the front, a bump mostly sticks out *towards* the camera. The check reliably catches sideways slimming, but under a loose garment it can't confirm the bump's depth. The pass message says so. A side-view photo would close this gap (future work).
 
 ### Clothsy API usage
 
