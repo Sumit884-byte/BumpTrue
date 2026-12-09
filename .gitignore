@@ -5,3 +5,5 @@ node_modules/
 test-photos/
 # Downloaded by npm start (scripts/fetch-model.mjs)
 public/models/
+
+__pycache__/
