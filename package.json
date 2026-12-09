@@ -1,0 +1,18 @@
+{
+  "name": "bumptrue",
+  "version": "0.1.0",
+  "description": "Maternity virtual try-on that checks your shape was kept, plus a trimester size planner. Built on the Clothsy AI try-on API.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "prestart": "node scripts/fetch-model.mjs",
+    "start": "node --env-file-if-exists=.env server.js",
+    "predev": "node scripts/fetch-model.mjs",
+    "dev": "node --watch --env-file-if-exists=.env server.js",
+    "test": "node --test tests/*.test.js"
+  }
+}

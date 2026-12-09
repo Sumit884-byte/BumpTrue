@@ -1,0 +1,7 @@
+node_modules/
+.env
+.DS_Store
+# Never commit test photos of people
+test-photos/
+# Downloaded by npm start (scripts/fetch-model.mjs)
+public/models/

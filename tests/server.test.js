@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../server/app.js';
+
+// 1×1 JPEG
+const JPEG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+const SID = 'test-session-0123456789';
+
+async function start(env, opts) {
+  const { server } = createApp(env, { mockDelayMs: 10, ...opts });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return { server, base };
+}
+
+const post = (base, path, body, headers = {}) => fetch(base + path, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'X-Session-Id': SID, ...headers },
+  body: JSON.stringify(body),
+});
+
+test('mock mode: status, try-on, cache, consent, end session', async () => {
+  const { server, base } = await start({});
+  try {
+    const status = await (await fetch(base + '/api/status')).json();
+    assert.equal(status.mode, 'mock');
+
+    const noConsent = await post(base, '/api/tryon', { person: JPEG, garment: JPEG });
+    assert.equal(noConsent.status, 403);
+
+    const r1 = await (await post(base, '/api/tryon', { person: JPEG, garment: JPEG, consent: true })).json();
+    assert.equal(r1.cached, false);
+    assert.equal(r1.image, JPEG);
+    assert.ok(r1.timing.totalMs >= 0);
+
+    const r2 = await (await post(base, '/api/tryon', { person: JPEG, garment: JPEG, consent: true })).json();
+    assert.equal(r2.cached, true);
+
+    const end = await (await post(base, '/api/session/end', {})).json();
+    assert.equal(end.removed, 1);
+
+    const bad = await post(base, '/api/tryon', { person: 'data:text/plain;base64,aGk=', garment: JPEG, consent: true });
+    assert.equal(bad.status, 400);
+  } finally {
+    server.close();
+  }
+});
+
+test('static files are served and traversal is blocked', async () => {
+  const { server, base } = await start({});
+  try {
+    const page = await fetch(base + '/');
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /BumpTrue/);
+    const trav = await fetch(base + '/..%2fserver%2fapp.js');
+    assert.notEqual(trav.status, 200);
+  } finally {
+    server.close();
+  }
+});
+
+test('live mode talks to Clothsy with the right contract', async () => {
+  const calls = [];
+  let polls = 0;
+  const fakeFetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method || 'GET', headers: init.headers || {}, body: init.body });
+    const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (url.endsWith('/images')) return json(201, { id: `img_${calls.length}`, expiresAt: 'x' });
+    if (url.endsWith('/tryons')) return json(202, { id: 'try_1', status: 'pending', pollUrl: '/api/v1/tryons/try_1' });
+    if (url.endsWith('/tryons/try_1')) {
+      polls++;
+      return json(200, polls < 2 ? { id: 'try_1', status: 'pending' } : { id: 'try_1', status: 'success', resultUrl: 'https://cdn.example/r.jpg' });
+    }
+    if (url === 'https://cdn.example/r.jpg') return new Response(Buffer.from('fakejpeg'), { headers: { 'content-type': 'image/jpeg' } });
+    if (url.endsWith('/account')) return json(200, { credits: 99 });
+    return json(404, {});
+  };
+  const { server, base } = await start(
+    { CLOTHSY_API_KEY: 'clothsy_live_test', LIVE_ACCESS_CODE: 'judge' },
+    { fetchImpl: fakeFetch },
+  );
+  // Speed up polling: the client sleeps 2.5 s between polls; two polls ≈ 5 s.
+  try {
+    const denied = await post(base, '/api/tryon', { person: JPEG, garment: JPEG, consent: true });
+    assert.equal(denied.status, 403);
+
+    const res = await post(base, '/api/tryon', { person: JPEG, garment: JPEG, consent: true, title: 'Wrap dress' }, { 'X-Access-Code': 'judge' });
+    const body = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(body));
+    assert.equal(body.mode, 'live');
+    assert.equal(body.image, `data:image/jpeg;base64,${Buffer.from('fakejpeg').toString('base64')}`);
+
+    const start = calls.find((c) => c.url.endsWith('/tryons'));
+    assert.equal(start.headers.Authorization, 'Bearer clothsy_live_test');
+    assert.match(start.headers['Idempotency-Key'], /^bt_[a-f0-9]{40}_a1$/);
+    const payload = JSON.parse(start.body);
+    assert.equal(payload.consent, true);
+    assert.equal(payload.title, 'Wrap dress');
+    assert.ok(payload.personImageId && payload.garmentImageId);
+    assert.equal(calls.filter((c) => c.url.endsWith('/images')).length, 2);
+  } finally {
+    server.close();
+  }
+});

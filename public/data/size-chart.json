@@ -1,0 +1,21 @@
+{
+  "brand": "Example maternity chart",
+  "note": "Demo data shaped like a typical high-street maternity chart. Replace with the brand's published chart before real use. All measurements in cm.",
+  "sizes": [
+    { "label": "XS", "prePregnancy": ["4", "6"],  "bust": [80, 86],   "underBump": [84, 90],   "bumpMax": 100 },
+    { "label": "S",  "prePregnancy": ["8", "10"], "bust": [86, 94],   "underBump": [90, 98],   "bumpMax": 108 },
+    { "label": "M",  "prePregnancy": ["12"],      "bust": [94, 100],  "underBump": [98, 104],  "bumpMax": 114 },
+    { "label": "L",  "prePregnancy": ["14", "16"],"bust": [100, 108], "underBump": [104, 112], "bumpMax": 120 },
+    { "label": "XL", "prePregnancy": ["18"],      "bust": [108, 116], "underBump": [112, 120], "bumpMax": 126 },
+    { "label": "XXL","prePregnancy": ["20", "22"],"bust": [116, 124], "underBump": [120, 128], "bumpMax": 132 }
+  ],
+  "growth": {
+    "note": "Rough average growth per week, used only to project ahead. Not medical advice; bodies vary a lot.",
+    "fromWeek": 12,
+    "toWeek": 40,
+    "bust":      { "typical": 0.12, "high": 0.2 },
+    "underBump": { "typical": 0.2,  "high": 0.35 },
+    "bump":      { "typical": 0.8,  "high": 1.1 }
+  },
+  "stretchAllowance": { "none": 0, "some": 2, "high": 4 }
+}

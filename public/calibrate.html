@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BumpTrue: calibrate the shape check</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top"><div class="wrap top-inner"><a class="brand" href="./">Bump<span>True</span></a><span class="pill mock">Calibration · no credits</span></div></header>
+  <main class="wrap">
+    <section class="card">
+      <h2>Slimming sweep</h2>
+      <p class="hint">Choose consented adult photos. For each one we make copies slimmed by 0–25% and run the shape check on every pair. A good threshold passes 0–3%, warns around 5–8%, and fails 10% and above.</p>
+      <label class="field">Photos <input type="file" id="sweep-files" accept="image/*" multiple></label>
+      <table class="cal-table"><thead><tr><th>Photo</th><th>Slimmed</th><th>Bump</th><th>Hips</th><th>Height/shoulders</th><th>Verdict</th></tr></thead><tbody id="sweep-body"></tbody></table>
+    </section>
+    <section class="card">
+      <h2>Real pair</h2>
+      <p class="hint">Compare a photo with a saved try-on result (for example a cached Clothsy output).</p>
+      <div class="two">
+        <label class="field">Original photo <input type="file" id="pair-a" accept="image/*"></label>
+        <label class="field">Try-on result <input type="file" id="pair-b" accept="image/*"></label>
+      </div>
+      <ul id="pair-out" class="checks"></ul>
+    </section>
+  </main>
+  <script type="module">
+    import { analyze, measureOf, fileToCanvas } from './js/vision.js';
+    import { compareShape, chooseLegRef, THRESHOLDS } from './js/core/shape.js';
+    import { slimWarp } from './js/sim.js';
+
+    const pct = (v) => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%`;
+    const td = (t) => { const c = document.createElement('td'); c.textContent = t; return c; };
+
+    async function compare(aCanvas, aAn, bCanvas) {
+      const bAn = await analyze(bCanvas);
+      if (!bAn.raw.length) return null;
+      const legRef = chooseLegRef(aAn.raw[0], bAn.raw[0]);
+      return compareShape(measureOf(aAn, legRef), measureOf(bAn, legRef));
+    }
+
+    document.querySelector('#sweep-files').addEventListener('change', async (e) => {
+      const body = document.querySelector('#sweep-body');
+      body.replaceChildren();
+      for (const file of e.target.files) {
+        const canvas = await fileToCanvas(file);
+        const an = await analyze(canvas);
+        if (an.raw.length !== 1) { const tr = document.createElement('tr'); tr.append(td(file.name), td('—'), td('no single person found')); body.append(tr); continue; }
+        for (const f of [1, 0.97, 0.95, 0.92, 0.9, 0.85, 0.8, 0.75]) {
+          const slim = f === 1 ? canvas : slimWarp(canvas, an.poses[0], f);
+          const tr = document.createElement('tr');
+          try {
+            const cmp = await compare(canvas, an, slim);
+            const by = (k) => cmp.checks.find((c) => c.key === k).change;
+            tr.append(td(file.name), td(`${Math.round((1 - f) * 100)}%`), td(pct(by('belly'))), td(pct(by('hip'))), td(pct(by('height'))), td(cmp.verdict));
+          } catch (err) {
+            tr.append(td(file.name), td(`${Math.round((1 - f) * 100)}%`), td(err.message));
+          }
+          body.append(tr);
+        }
+      }
+      const tr = document.createElement('tr');
+      tr.append(td('Thresholds'), td(''), td(`warn ${THRESHOLDS.belly.warn * 100}% / fail ${THRESHOLDS.belly.fail * 100}%`), td(`warn ${THRESHOLDS.hip.warn * 100}% / fail ${THRESHOLDS.hip.fail * 100}%`), td(`±${THRESHOLDS.height.warn * 100}% / ±${THRESHOLDS.height.fail * 100}%`), td('edit js/core/shape.js'));
+      body.append(tr);
+    });
+
+    async function runPair() {
+      const [a, b] = ['#pair-a', '#pair-b'].map((s) => document.querySelector(s).files[0]);
+      if (!a || !b) return;
+      const out = document.querySelector('#pair-out');
+      const ac = await fileToCanvas(a);
+      const an = await analyze(ac);
+      const cmp = await compare(ac, an, await fileToCanvas(b));
+      if (!cmp) { out.textContent = 'No person found in the result.'; return; }
+      out.replaceChildren(...cmp.checks.map((c) => {
+        const li = document.createElement('li');
+        li.className = c.status === 'pass' ? 'ok' : c.status;
+        li.textContent = `${c.message} (${c.before.toFixed(3)} → ${c.after.toFixed(3)})`;
+        return li;
+      }));
+      const v = document.createElement('li'); v.textContent = `Verdict: ${cmp.verdict}. ${cmp.notes.join(' ')}`; out.append(v);
+    }
+    document.querySelector('#pair-a').addEventListener('change', runPair);
+    document.querySelector('#pair-b').addEventListener('change', runPair);
+  </script>
+</body>
+</html>

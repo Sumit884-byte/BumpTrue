@@ -1,0 +1,87 @@
+# BumpTrue
+
+**A maternity try-on that keeps your real shape, and tells you which size will still fit later.**
+Built for HackTheFashion Global'26 (track: Fashion for Everyone) on the Clothsy AI try-on API.
+
+> Other try-ons check the garment. BumpTrue checks *you*: it refuses to show a preview that changed a pregnant shopper's shape, then tells her which size will still fit at 36 weeks.
+
+## What it does
+
+1. **Consent and privacy.** The shopper confirms she is an adult and agrees to her photo being used. Photos are held in server memory only for the session (30 min at most) and deleted when she presses *End session*. No due date or pregnancy data reaches the server.
+2. **Photo check (in the browser).** MediaPipe Pose checks for one person, the whole body in frame, a front-facing pose, a visible torso, lighting and sharpness. A bad photo is blocked before any credit is spent, with a plain fix ("Step back so your head and feet are both in the photo").
+3. **Try-on.** The server calls Clothsy. The API key never reaches the browser. Every call is timed (upload, render, download).
+4. **Shape check.** The app measures her photo and the result with pose landmarks plus a person mask, and compares scale-free ratios:
+   - bump width ÷ shoulder width (widest row of the lower torso)
+   - hip width ÷ shoulder width
+   - shoulders-to-feet height ÷ shoulder width (catches "made her taller or slimmer"). Shoulders and feet stay visible in any garment, unlike hip and knee joints under a dress.
+5. **Decide.** On a pass it shows *"Your shape was kept"*. A small change shows the preview with a warning. On a fail it re-runs once with a tighter body crop, and if it fails again the preview is **hidden** with the reason.
+6. **Trimester size planner.** From a maternity size chart and her bust, under-bump and bump measurements, it shows the size that **fits now** and the size that **still fits at week 30/34/36/40**, plus roughly when the smaller size will get tight.
+7. **What the picture can't show.** Stretch, length on a growing bump, fabric weight, bump depth, colour, and the fact that a preview is not a fit guarantee.
+
+## Run it
+
+Requires Node.js 22.9 or later. There are no npm dependencies.
+
+```bash
+cp .env.example .env        # optional: add CLOTHSY_API_KEY for live try-ons
+npm start                   # downloads the body model once, then http://localhost:3000
+npm test                    # 22 unit and server tests
+```
+
+Without a key the app runs in **mock mode**: the "try-on" returns your own photo, so the whole flow works for free. A *Test tools* panel can simulate an AI that slims the body (on the first attempt only, or on every attempt), which shows the retry and hide paths.
+
+`/calibrate.html` runs the shape check on copies of your photos slimmed by 0–25% (no credits). Use it to tune the thresholds in `public/js/core/shape.js`. It can also compare a saved real try-on pair.
+
+### Deploying for judges
+
+Set `CLOTHSY_API_KEY`, `LIVE_ACCESS_CODE` (share it in the submission) and optionally `MAX_TRYONS_PER_SESSION`. The app is one Node process with no build step, so any Node host works (Railway, Render, Fly, a VPS). It must be served over HTTPS (or on localhost) for the camera and `crypto.randomUUID`.
+
+## How it works
+
+```
+browser                                              server (Node, no deps)            Clothsy
+───────                                              ──────────────────────            ───────
+consent ─► photo ─► MediaPipe Pose + mask ─► photo check
+                                         └─► measure "before"
+try it on ─────────────────────────────────────────► POST /api/tryon ─────────────► POST /images ×2
+                                                     (consent, session, idempotency)   POST /tryons
+                                                                                       GET /tryons/:id (poll 2.5 s)
+result ◄───────────────────────────────────────────── image + timings ◄──────────── GET resultUrl
+  └─► MediaPipe on result ─► measure "after" ─► compare ratios ─► pass / warn / retry once / hide
+size planner (pure JS, local only)
+```
+
+| File | What it does |
+|---|---|
+| `server/app.js` | HTTP server, static files, `/api/tryon`, per-session in-memory cache, access code, session limit |
+| `server/clothsy.js` | Clothsy client: upload, start (idempotency key), poll, download, retries on 429/5xx |
+| `public/js/core/shape.js` | Body measures and the before/after comparison (pure, tested) |
+| `public/js/core/photo.js` | Photo-quality checks (pure, tested) |
+| `public/js/core/sizes.js` | Trimester size planner (pure, tested) |
+| `public/js/vision.js` | MediaPipe Pose Landmarker (landmarks + segmentation mask), image helpers |
+| `public/js/sim.js` | Deliberate slimming warp, for tests and calibration only |
+| `public/data/size-chart.json` | Size chart and growth assumptions |
+
+### Shape check details
+
+- Ratios, not pixels, so photo distance and resolution don't matter. A test checks this.
+- The bump is measured as the 90th-percentile mask width between 45% and 95% of the way from shoulders to hips, so one stray row can't decide the result.
+- Only **narrowing** counts against the result. A loose dress that adds width is reported as "wider, most likely a loose garment", not as a failure.
+- Default limits: warn at 5% narrower, fail at 10% (height: 6% and 12% either way).
+- An arm resting against the side, or a hand on the hip, is clipped out of the width so it isn't counted as body.
+- Limits: a front photo shows bump *width*, not depth. Arms pressed to the sides add width at the hips, so the photo check asks for arms slightly away from the body.
+
+### Clothsy API usage
+
+`POST /images` (multipart `file`) ×2 → `POST /tryons` `{ personImageId, garmentImageId, title, consent: true }` with an `Idempotency-Key` → poll `GET /tryons/{id}` every 2.5 s (timeout 150 s) → download `resultUrl`. The idempotency key is a hash of the session, the images and the attempt number, so a network retry never charges twice. Results are cached per session, so re-checking costs nothing.
+
+## Honest limits
+
+- The size chart in `public/data/size-chart.json` is **example data** shaped like a typical high-street maternity chart. Replace it with a real brand's published chart before real use.
+- Growth per week is a rough average, made deliberately cautious (it uses the faster-growth rate). It is not medical advice.
+- The often-quoted figure that about 3 in 5 maternity purchases are returned is an industry estimate, not a measured result of this app.
+- Test photos: use only consented adult photos (your team's own, or openly licensed). Never photos of minors. Don't commit photos to the repo.
+
+## Licence
+
+MIT. See `LICENSE`.

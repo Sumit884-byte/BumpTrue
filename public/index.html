@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BumpTrue: maternity try-on that keeps your shape</title>
+  <meta name="description" content="See maternity clothes on your real body, and find the size that still fits in the third trimester.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="./">Bump<span>True</span></a>
+      <span id="mode-pill" class="pill" hidden></span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <h1>See it on your body, not an AI's idea of it.</h1>
+      <p class="lede">Try maternity clothes on your own photo. We measure your shape before and after, and we never show a preview that slimmed you or flattened your bump. Then we tell you which size will still fit at 36 weeks.</p>
+    </section>
+
+    <!-- 1. Consent -->
+    <section id="consent" class="card">
+      <h2><span class="num">1</span> Before we start</h2>
+      <p>Your photo is sent to the Clothsy try-on service to make one preview. It is kept in memory only for this session and deleted when you press <b>End session</b> (or after 30 minutes). We never ask for or store your due date, and your measurements stay in this browser.</p>
+      <label class="check"><input type="checkbox" id="c-adult"> I am 18 or older, and the photo is of me.</label>
+      <label class="check"><input type="checkbox" id="c-photo"> I agree to my photo being used to make a try-on preview.</label>
+      <label class="field" id="access-wrap" hidden>Demo access code
+        <input type="text" id="access-code" autocomplete="off" placeholder="Given to judges with the submission">
+      </label>
+      <button id="consent-go" class="btn" disabled>Continue</button>
+    </section>
+
+    <div id="app" hidden>
+      <!-- 2. Photo + garment -->
+      <section class="card" id="step-inputs">
+        <h2><span class="num">2</span> Your photo and the garment</h2>
+        <div class="two">
+          <div>
+            <h3>Your photo</h3>
+            <p class="hint">Full body, facing the camera, standing, arms slightly away from your sides. Plain, fitted clothes show your shape best.</p>
+            <label class="drop" for="person-file">
+              <input type="file" id="person-file" accept="image/jpeg,image/png,image/webp" capture="environment">
+              <span id="person-drop-text">Choose or take a photo</span>
+              <canvas id="person-preview" hidden></canvas>
+            </label>
+            <div id="model-status" class="status" hidden></div>
+            <ul id="photo-checks" class="checks"></ul>
+          </div>
+          <div>
+            <h3>The garment</h3>
+            <p class="hint">A product photo from the shop, ideally on a plain background.</p>
+            <label class="drop" for="garment-file">
+              <input type="file" id="garment-file" accept="image/jpeg,image/png,image/webp">
+              <span id="garment-drop-text">Choose a product photo</span>
+              <img id="garment-preview" alt="Garment preview" hidden>
+            </label>
+            <label class="field">Garment name
+              <input type="text" id="garment-title" maxlength="120" placeholder="e.g. Jersey wrap maternity dress">
+            </label>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="tryon-go" class="btn" disabled>Try it on</button>
+          <span id="tryon-hint" class="hint">Add a photo that passes the check, and a garment.</span>
+        </div>
+        <details id="dev-panel" class="dev" hidden>
+          <summary>Test tools (no credits)</summary>
+          <label class="field">Simulate an AI that slims the body
+            <select id="sim-mode">
+              <option value="off">Off</option>
+              <option value="first">First attempt only (retry passes)</option>
+              <option value="all">Every attempt (preview is hidden)</option>
+            </select>
+          </label>
+          <label class="field">Slimming strength
+            <select id="sim-strength">
+              <option value="0.93">7% (warning band)</option>
+              <option value="0.85" selected>15%</option>
+              <option value="0.75">25%</option>
+            </select>
+          </label>
+          <p class="hint">In mock mode the "try-on" returns your own photo. Turn on slimming to see the retry and hide steps. <a href="calibrate.html">Calibrate thresholds</a></p>
+        </details>
+      </section>
+
+      <!-- 3. Result -->
+      <section class="card" id="step-result" hidden>
+        <h2><span class="num">3</span> Your try-on</h2>
+        <div id="progress" class="progress" hidden>
+          <div class="spinner" aria-hidden="true"></div>
+          <div><div id="progress-text">Sending to Clothsy…</div><div id="progress-timer" class="timer">0.0 s</div></div>
+        </div>
+        <div id="verdict" class="verdict" hidden></div>
+        <div id="figures" class="figures"></div>
+        <ul id="shape-checks" class="checks"></ul>
+        <p id="shape-notes" class="hint"></p>
+        <p id="timing" class="timing"></p>
+        <ol id="attempt-log" class="log"></ol>
+        <p class="hint key"><span class="k k-s"></span> shoulders <span class="k k-b"></span> bump <span class="k k-h"></span> hips: the lines we measured on each image. We compare ratios, so photo size and distance don't matter.</p>
+      </section>
+
+      <!-- 4. Size planner -->
+      <section class="card" id="step-size">
+        <h2><span class="num">4</span> Which size will still fit later?</h2>
+        <p class="hint">Measured in centimetres. Everything here stays in your browser.</p>
+        <form id="size-form" class="grid" autocomplete="off">
+          <label class="field">Pre-pregnancy size (UK)
+            <select name="prePregnancy">
+              <option value="">Not sure</option>
+              <option>4</option><option>6</option><option>8</option><option selected>10</option><option>12</option>
+              <option>14</option><option>16</option><option>18</option><option>20</option><option>22</option>
+            </select>
+          </label>
+          <label class="field">Weeks pregnant now
+            <input name="week" type="number" min="4" max="42" value="20" inputmode="numeric">
+          </label>
+          <label class="field">Bust <small>fullest point</small>
+            <input name="bust" type="number" min="60" max="160" step="0.5" inputmode="decimal" placeholder="e.g. 92">
+          </label>
+          <label class="field">Under-bump <small>round your hips, just below the bump</small>
+            <input name="underBump" type="number" min="60" max="170" step="0.5" inputmode="decimal" placeholder="e.g. 96">
+          </label>
+          <label class="field">Bump <small>fullest point of the bump</small>
+            <input name="bump" type="number" min="60" max="180" step="0.5" inputmode="decimal" placeholder="e.g. 98">
+          </label>
+          <label class="field">Garment type
+            <select name="garment">
+              <option value="dress">Dress</option>
+              <option value="top">Top</option>
+              <option value="overBump">Bottoms, over-bump panel</option>
+              <option value="underBump">Bottoms, under-bump waist</option>
+            </select>
+          </label>
+          <label class="field">Fabric
+            <select name="stretch">
+              <option value="none">Little or no stretch (woven)</option>
+              <option value="some" selected>Some stretch (jersey)</option>
+              <option value="high">Very stretchy (rib, elastane)</option>
+            </select>
+          </label>
+          <label class="field">Plan through week
+            <select name="targetWeek">
+              <option>30</option><option>34</option><option selected>36</option><option>40</option>
+            </select>
+          </label>
+        </form>
+        <div id="size-result" class="size-result" aria-live="polite"></div>
+        <p class="hint" id="chart-note"></p>
+      </section>
+
+      <!-- 5. Limits -->
+      <section class="card" id="step-limits">
+        <h2><span class="num">5</span> What the picture can't show you</h2>
+        <ul id="limits" class="limits"></ul>
+      </section>
+    </div>
+  </main>
+
+  <footer class="wrap foot">
+    <button id="end-session" class="btn ghost">End session and delete my photos</button>
+    <p class="hint">BumpTrue is a hackathon prototype built on the Clothsy AI try-on API. A preview is an AI image, not a fit guarantee. The size planner gives estimates, not medical advice.</p>
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,185 @@
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { createClothsy, ClothsyError } from './clothsy.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const MAX_BODY = 14 * 1024 * 1024;
+const MAX_IMAGE = 4 * 1024 * 1024;
+const CACHE_TTL_MS = 30 * 60 * 1000;
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon',
+};
+
+class HttpError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+
+function parseDataUrl(s, what) {
+  const m = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(s || '');
+  if (!m) throw new HttpError(400, 'BAD_IMAGE', `The ${what} must be a JPEG or PNG image.`);
+  const bytes = Buffer.from(m[2], 'base64');
+  if (bytes.length > MAX_IMAGE) throw new HttpError(413, 'IMAGE_TOO_LARGE', `The ${what} is over 4 MB.`);
+  return { type: m[1], bytes };
+}
+
+async function readJson(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > MAX_BODY) throw new HttpError(413, 'BODY_TOO_LARGE', 'Request too large.');
+    chunks.push(c);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch {
+    throw new HttpError(400, 'BAD_JSON', 'Request body is not JSON.');
+  }
+}
+
+function send(res, status, body, headers = {}) {
+  const data = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    ...headers,
+  });
+  res.end(data);
+}
+
+export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 1200 } = {}) {
+  const apiKey = env.CLOTHSY_API_KEY || '';
+  const mode = (env.TRYON_MODE || (apiKey ? 'live' : 'mock')).toLowerCase();
+  if (mode === 'live' && !apiKey) throw new Error('TRYON_MODE=live needs CLOTHSY_API_KEY.');
+  const accessCode = env.LIVE_ACCESS_CODE || '';
+  const maxPerSession = Number(env.MAX_TRYONS_PER_SESSION || 8);
+  const clothsy = mode === 'live'
+    ? createClothsy({ apiKey, base: env.CLOTHSY_API_BASE || 'https://api.clothsyai.fabricvton.com/api/v1', fetchImpl })
+    : null;
+
+  // In-memory only. Entries are scoped to a browser session and expire after 30 min,
+  // or immediately when the shopper presses "End session".
+  const cache = new Map(); // key -> { sessionId, payload, at }
+  const usage = new Map(); // sessionId -> count of try-ons started
+  const sweep = setInterval(() => {
+    const now = Date.now();
+    for (const [k, v] of cache) if (now - v.at > CACHE_TTL_MS) cache.delete(k);
+  }, 60_000);
+  sweep.unref();
+
+  let creditsCache = { at: 0, value: null };
+  async function credits() {
+    if (!clothsy) return null;
+    if (Date.now() - creditsCache.at < 60_000) return creditsCache.value;
+    try {
+      const a = await clothsy.account();
+      creditsCache = { at: Date.now(), value: a.credits ?? null };
+    } catch { creditsCache = { at: Date.now(), value: null }; }
+    return creditsCache.value;
+  }
+
+  async function handleTryOn(req, res) {
+    const body = await readJson(req);
+    const sessionId = String(req.headers['x-session-id'] || '');
+    if (!/^[A-Za-z0-9-]{16,64}$/.test(sessionId)) throw new HttpError(400, 'NO_SESSION', 'Missing session id.');
+    if (body.consent !== true) throw new HttpError(403, 'CONSENT_REQUIRED', 'Consent is required before a try-on.');
+    if (mode === 'live' && accessCode && req.headers['x-access-code'] !== accessCode) {
+      throw new HttpError(403, 'ACCESS_CODE', 'This demo needs an access code for live try-ons.');
+    }
+    const person = parseDataUrl(body.person, 'photo');
+    const garment = parseDataUrl(body.garment, 'garment image');
+    const title = String(body.title || 'Maternity garment').slice(0, 120);
+    const attempt = Math.min(5, Math.max(1, Number(body.attempt) || 1));
+
+    const hash = crypto.createHash('sha256')
+      .update(sessionId).update(person.bytes).update(garment.bytes).update(title)
+      .digest('hex').slice(0, 40);
+    const idempotencyKey = `bt_${hash}_a${attempt}`;
+
+    const hit = cache.get(idempotencyKey);
+    if (hit && hit.sessionId === sessionId) return send(res, 200, { ...hit.payload, cached: true });
+
+    const used = usage.get(sessionId) || 0;
+    if (used >= maxPerSession) {
+      throw new HttpError(429, 'SESSION_LIMIT', `This session has used its ${maxPerSession} try-ons.`);
+    }
+    usage.set(sessionId, used + 1);
+
+    let result;
+    if (mode === 'live') {
+      result = await clothsy.tryOn({ person, garment, title, idempotencyKey });
+      creditsCache.at = 0;
+    } else {
+      // Mock: returns her own photo after a short wait, so the whole flow runs without a key.
+      const t0 = performance.now();
+      await new Promise((r) => setTimeout(r, mockDelayMs));
+      result = {
+        image: person,
+        tryonId: `mock_${hash.slice(0, 12)}`,
+        timing: { uploadMs: 0, renderMs: performance.now() - t0, downloadMs: 0, totalMs: performance.now() - t0 },
+      };
+    }
+    const payload = {
+      mode,
+      tryonId: result.tryonId,
+      image: `data:${result.image.type.split(';')[0]};base64,${result.image.bytes.toString('base64')}`,
+      timing: Object.fromEntries(Object.entries(result.timing).map(([k, v]) => [k, Math.round(v)])),
+      attempt,
+    };
+    cache.set(idempotencyKey, { sessionId, payload, at: Date.now() });
+    console.log(`[tryon] ${mode} attempt=${attempt} total=${payload.timing.totalMs}ms render=${payload.timing.renderMs}ms`);
+    send(res, 200, { ...payload, cached: false });
+  }
+
+  function endSession(req, res) {
+    // Header from the button; ?sid= from navigator.sendBeacon on page close (it can't set headers).
+    const sessionId = String(req.headers['x-session-id'] || new URL(req.url, 'http://x').searchParams.get('sid') || '');
+    if (!sessionId) return send(res, 400, { error: 'Missing session id.' });
+    let removed = 0;
+    for (const [k, v] of cache) if (v.sessionId === sessionId) { cache.delete(k); removed++; }
+    usage.delete(sessionId);
+    send(res, 200, { removed });
+  }
+
+  async function serveStatic(req, res) {
+    const url = new URL(req.url, 'http://x');
+    let rel = decodeURIComponent(url.pathname);
+    if (rel.endsWith('/')) rel += 'index.html';
+    const file = path.resolve(ROOT, '.' + rel);
+    if (!file.startsWith(ROOT + path.sep)) return send(res, 403, { error: 'Forbidden' });
+    try {
+      const data = await readFile(file);
+      send(res, 200, data, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    } catch {
+      send(res, 404, { error: 'Not found' });
+    }
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const { pathname } = new URL(req.url, 'http://x');
+      if (pathname === '/api/status' && req.method === 'GET') {
+        return send(res, 200, { mode, accessCodeRequired: mode === 'live' && !!accessCode, credits: await credits(), maxPerSession });
+      }
+      if (pathname === '/api/tryon' && req.method === 'POST') return await handleTryOn(req, res);
+      if (pathname === '/api/session/end' && req.method === 'POST') return endSession(req, res);
+      if (pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found' });
+      if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Method not allowed' });
+      return await serveStatic(req, res);
+    } catch (err) {
+      if (err instanceof HttpError || err instanceof ClothsyError) {
+        return send(res, err.status || 500, { error: err.message, code: err.code });
+      }
+      console.error(err);
+      return send(res, 500, { error: 'Something went wrong on the server.', code: 'INTERNAL' });
+    }
+  });
+  server.on('close', () => clearInterval(sweep));
+  return { server, mode };
+}
