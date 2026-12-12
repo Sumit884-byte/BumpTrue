@@ -1,7 +1,10 @@
 // Browser-only helpers: MediaPipe Pose (landmarks + person mask) and image utilities.
 import { toPixels, measureBody } from './core/shape.js';
 import { torsoProfile } from './core/heatmap.js';
+import { sideProfileOf as sideProfileFrom } from './core/profile.js';
 import { meanLuminance, laplacianVariance } from './core/photo.js';
+import { extractGarmentFeatures, garmentMaskFromPerson } from './core/garment.js';
+import { classifyGarment, classifyStretch } from './core/classify.js';
 
 const MP_VERSION = '0.10.14';
 const MP_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}`;
@@ -186,4 +189,95 @@ export function drawWithLines(canvas, measure, maskWidth) {
     }
   }
   return out;
+}
+
+// Side profile of pose 0, in the mask's own pixel frame.
+export function sideProfileOf(analysis) {
+  const mask = analysis?.masks?.[0];
+  if (!mask || !analysis?.raw?.[0]) return null;
+  return sideProfileFrom(toPixels(analysis.raw[0], mask.width, mask.height), mask);
+}
+
+export function imageDataOf(canvas, maxSide = 192) {
+  const scale = Math.min(1, maxSide / Math.max(canvas.width, canvas.height));
+  const width = Math.max(1, Math.round(canvas.width * scale));
+  const height = Math.max(1, Math.round(canvas.height * scale));
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = height;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(canvas, 0, 0, width, height);
+  return ctx.getImageData(0, 0, width, height);
+}
+
+function localGarmentAnalysis({ imageData, personMask, landmarks, type }) {
+  const mask = personMask ? garmentMaskFromPerson(imageData, personMask, landmarks, type) : null;
+  const features = extractGarmentFeatures(imageData, { mask });
+  return { features, classification: classifyGarment(features), stretch: classifyStretch(features) };
+}
+
+let garmentWorker = null;
+let garmentWorkerSeq = 0;
+const garmentPending = new Map();
+
+function ensureGarmentWorker() {
+  if (garmentWorker !== null) return garmentWorker || null;
+  if (typeof Worker === 'undefined') { garmentWorker = false; return null; }
+  try {
+    const worker = new Worker(new URL('./workers/garment-worker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = (event) => {
+      const { id, error, ...result } = event.data;
+      const pending = garmentPending.get(id);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      garmentPending.delete(id);
+      pending.resolve(error ? localGarmentAnalysis(pending.payload) : result);
+    };
+    worker.onerror = () => {
+      for (const pending of garmentPending.values()) {
+        clearTimeout(pending.timer);
+        pending.resolve(localGarmentAnalysis(pending.payload));
+      }
+      garmentPending.clear();
+      worker.terminate();
+      garmentWorker = false;
+    };
+    garmentWorker = worker;
+  } catch {
+    garmentWorker = false;
+  }
+  return garmentWorker || null;
+}
+
+// Analyze a garment or try-on image off the main thread when possible. The
+// result shape is { features, classification, stretch }.
+export async function analyzeGarmentImage(canvas, { personMask = null, landmarks = null, type = 'dress', maxSide = 192 } = {}) {
+  const imageData = imageDataOf(canvas, maxSide);
+  let scaledLandmarks = landmarks;
+  if (landmarks && canvas.width && canvas.height) {
+    const sx = imageData.width / canvas.width;
+    const sy = imageData.height / canvas.height;
+    scaledLandmarks = landmarks.map((p) => ({ ...p, x: p.x * sx, y: p.y * sy }));
+  }
+  const payload = { imageData, personMask, landmarks: scaledLandmarks, type };
+  const worker = ensureGarmentWorker();
+  if (!worker) return localGarmentAnalysis(payload);
+  return new Promise((resolve) => {
+    const id = ++garmentWorkerSeq;
+    const timer = setTimeout(() => {
+      garmentPending.delete(id);
+      resolve(localGarmentAnalysis(payload));
+    }, 15_000);
+    garmentPending.set(id, { resolve, payload, timer });
+    worker.postMessage({ id, ...payload });
+  });
+}
+
+export function terminateGarmentWorker() {
+  if (garmentWorker) garmentWorker.terminate();
+  garmentWorker = null;
+  for (const pending of garmentPending.values()) clearTimeout(pending.timer);
+  garmentPending.clear();
 }

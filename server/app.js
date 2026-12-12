@@ -9,6 +9,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'p
 const MAX_BODY = 14 * 1024 * 1024;
 const MAX_IMAGE = 4 * 1024 * 1024;
 const CACHE_TTL_MS = 30 * 60 * 1000;
+export const SESSION_TTL_MS = CACHE_TTL_MS;
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -53,7 +54,9 @@ function send(res, status, body, headers = {}) {
   res.end(data);
 }
 
-export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 1200 } = {}) {
+export function createApp(env = process.env, {
+  fetchImpl = fetch, mockDelayMs = 1200, now = Date.now, sweepMs = 60_000,
+} = {}) {
   const apiKey = env.CLOTHSY_API_KEY || '';
   const mode = (env.TRYON_MODE || (apiKey ? 'live' : 'mock')).toLowerCase();
   if (mode === 'live' && !apiKey) throw new Error('TRYON_MODE=live needs CLOTHSY_API_KEY.');
@@ -61,6 +64,7 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
   // Extra origins allowed to call the API, when the frontend is hosted elsewhere. Comma separated.
   const allowedOrigins = new Set((env.ALLOWED_ORIGIN || '').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean));
   const maxPerSession = Number(env.MAX_TRYONS_PER_SESSION || 8);
+  const clock = () => now();
   const clothsy = mode === 'live'
     ? createClothsy({ apiKey, base: env.CLOTHSY_API_BASE || 'https://api.clothsyai.fabricvton.com/api/v1', fetchImpl })
     : null;
@@ -69,13 +73,14 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
   // or immediately when the shopper presses "End session".
   const cache = new Map(); // key -> { sessionId, payload, at }
   const uploads = new Map(); // session + image hash -> { sessionId, id: Promise<image id>, at }
-  const usage = new Map(); // sessionId -> count of try-ons started
+  const usage = new Map(); // sessionId -> { count, at }
   const sweep = setInterval(() => {
-    const now = Date.now();
+    const t = clock();
     for (const map of [cache, uploads]) {
-      for (const [k, v] of map) if (now - v.at > CACHE_TTL_MS) map.delete(k);
+      for (const [k, v] of map) if (t - v.at > CACHE_TTL_MS) map.delete(k);
     }
-  }, 60_000);
+    for (const [k, v] of usage) if (t - v.at > CACHE_TTL_MS) usage.delete(k);
+  }, sweepMs);
   sweep.unref();
 
   // Upload each image once per session and share the id, also between try-ons running in parallel.
@@ -85,7 +90,7 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
     const hit = uploads.get(key);
     if (hit) return hit.id;
     const id = clothsy.upload(image.bytes, image.type);
-    uploads.set(key, { sessionId, id, at: Date.now() });
+    uploads.set(key, { sessionId, id, at: clock() });
     id.catch(() => uploads.delete(key)); // a failed upload must not be reused
     return id;
   }
@@ -93,11 +98,11 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
   let creditsCache = { at: 0, value: null };
   async function credits() {
     if (!clothsy) return null;
-    if (Date.now() - creditsCache.at < 60_000) return creditsCache.value;
+    if (clock() - creditsCache.at < 60_000) return creditsCache.value;
     try {
       const a = await clothsy.account();
-      creditsCache = { at: Date.now(), value: a.credits ?? null };
-    } catch { creditsCache = { at: Date.now(), value: null }; }
+      creditsCache = { at: clock(), value: a.credits ?? null };
+    } catch { creditsCache = { at: clock(), value: null }; }
     return creditsCache.value;
   }
 
@@ -122,11 +127,11 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
     const hit = cache.get(idempotencyKey);
     if (hit && hit.sessionId === sessionId) return send(res, 200, { ...hit.payload, cached: true });
 
-    const used = usage.get(sessionId) || 0;
+    const used = usage.get(sessionId)?.count || 0;
     if (used >= maxPerSession) {
       throw new HttpError(429, 'SESSION_LIMIT', `This session has used its ${maxPerSession} try-ons.`);
     }
-    usage.set(sessionId, used + 1);
+    usage.set(sessionId, { count: used + 1, at: clock() });
 
     let result;
     if (mode === 'live') {
@@ -153,7 +158,7 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
       attempt,
     };
     // Skip the cache if she ended the session while this was rendering.
-    if (usage.has(sessionId)) cache.set(idempotencyKey, { sessionId, payload, at: Date.now() });
+    if (usage.has(sessionId)) cache.set(idempotencyKey, { sessionId, payload, at: clock() });
     console.log(`[tryon] ${mode} attempt=${attempt} total=${payload.timing.totalMs}ms render=${payload.timing.renderMs}ms`);
     send(res, 200, { ...payload, cached: false });
   }
@@ -202,7 +207,13 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
         if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
       }
       if (pathname === '/api/status' && req.method === 'GET') {
-        return send(res, 200, { mode, accessCodeRequired: mode === 'live' && !!accessCode, credits: await credits(), maxPerSession });
+        return send(res, 200, {
+          mode,
+          accessCodeRequired: mode === 'live' && !!accessCode,
+          credits: await credits(),
+          maxPerSession,
+          capabilities: { sideProfileRender: false, sideProfileVerification: true, garmentFidelity: true },
+        });
       }
       if (pathname === '/api/tryon' && req.method === 'POST') return await handleTryOn(req, res);
       if (pathname === '/api/session/end' && req.method === 'POST') return endSession(req, res);
@@ -218,5 +229,5 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
     }
   });
   server.on('close', () => clearInterval(sweep));
-  return { server, mode };
+  return { server, mode, usage, cache, uploads };
 }

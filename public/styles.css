@@ -284,3 +284,31 @@ dialog :is(.slide, .map) canvas { max-height: calc(100vh - 230px); }
   .top, .hero, .foot, #consent, #app > :not(#step-report), #step-report .btn, #step-report .num, dialog { display: none !important; }
   .card { border: 0; padding: 0; margin: 0; }
 }
+
+/* Phase 3: side profile, verification, fidelity and personalization */
+.side-photo { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.side-photo .drop { min-height: 140px; margin-bottom: 8px; }
+.history { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: .8em 0; }
+.history .btn { font-size: .85rem; padding: .5em .9em; }
+.history .hint { flex-basis: 100%; margin: 0; }
+.verification, .fidelity { margin: 10px 0; font-size: .92rem; }
+.verification .confidence { font-weight: 700; }
+.verification .unverifiable, .fidelity .unverifiable { color: var(--muted); }
+.fidelity-list { list-style: none; padding: 0; margin: .5em 0; display: grid; gap: 5px; }
+.fidelity-list li { display: flex; gap: .6em; align-items: baseline; }
+.fidelity-list .score { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fidelity-list .pass .dot { color: var(--ok); }
+.fidelity-list .warn .dot { color: var(--warn); }
+.fidelity-list .fail .dot { color: var(--bad); }
+.fidelity-list .skip .dot, .fidelity-list .unverifiable .dot { color: var(--muted); }
+.profile-details { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 8px; }
+.profile-details summary { cursor: pointer; font-size: .88rem; color: var(--brand); }
+.profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.profile-grid label { font-size: .82rem; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+.profile-grid input, .profile-grid select { font: inherit; font-size: .85rem; padding: .4em; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); }
+.classification { font-size: .8rem; color: var(--muted); grid-column: 1 / -1; }
+.classification.confirmed { color: var(--ok); }
+.projection-range { color: var(--muted); font-size: .88rem; }
+.verdict.unverifiable { background: var(--line); color: var(--muted); }
+.shape.unverifiable { color: var(--muted); }
+@media (max-width: 720px) { .profile-grid { grid-template-columns: 1fr; } }

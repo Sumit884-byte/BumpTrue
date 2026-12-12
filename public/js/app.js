@@ -1,9 +1,15 @@
 import {
   loadBodyModel, analyze, measureOf, imageStats, fileToCanvas, loadCanvas,
-  canvasToDataUrl, cropToBody, drawWithLines,
+  canvasToDataUrl, cropToBody, drawWithLines, sideProfileOf, analyzeGarmentImage,
+  terminateGarmentWorker,
 } from './vision.js';
 import { photoChecks } from './core/photo.js';
 import { compareShape, chooseLegRef } from './core/shape.js';
+import { sidePhotoChecks, compareSideProfiles, sideSummary } from './core/profile.js';
+import { verifyBody, VERDICT_LABEL, confidenceText } from './core/verification.js';
+import { compareGarmentFidelity, fidelityLabel } from './core/garment.js';
+import { analyzeFabric, fabricLabel, normalizeProfile } from './core/fabric.js';
+import { buildGrowthModel, describeGrowthModel } from './core/personalization.js';
 import { planSizes } from './core/sizes.js';
 import { rankRack, explainBest, PRIORITIES, MAX_RACK } from './core/rack.js';
 import { fitSegments, roomAt, usableWeeks } from './core/timeline.js';
@@ -19,17 +25,35 @@ const newSessionId = () => (crypto.randomUUID ? crypto.randomUUID()
 const api = (path) => `${window.BUMPTRUE_API ? `${window.BUMPTRUE_API}/` : ''}api/${path}`;
 const sec = (ms) => `${(ms / 1000).toFixed(1)} s`;
 
+const HISTORY_KEY = 'bumptrue.measurement-history.v1';
+
+function storedHistory() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 const state = {
   sessionId: newSessionId(),
   status: null,
   person: null, // { canvas, analysis }
-  rack: [], // [{ dataUrl, title, type, stretch, price, perWeek, sample? }]
+  side: null, // { canvas, analysis, profile }, browser-only
+  sideResult: null, // optional local test result
+  rack: [], // [{ dataUrl, title, type, stretch, price, perWeek, profile, classification, features, sample? }]
   results: null, // rack results, kept so the ranking updates when her measurements change
   single: null, // { garment, run } after a one-piece try-on
   sample: null, // set while a saved sample run is shown
   chart: null,
   busy: false,
+  growthMode: 'high',
+  history: storedHistory(),
+  persistHistory: false,
 };
+
+state.persistHistory = state.history.length > 0;
 
 // ---------- Status + consent ----------
 async function loadStatus() {
@@ -134,6 +158,63 @@ function showPreview(canvas, withLines) {
   $('#person-drop-text').hidden = true;
 }
 
+// ---------- Optional side photo (browser-only) ----------
+async function onSideFile(file) {
+  state.side = null;
+  state.sideResult = null;
+  $('#side-checks').replaceChildren();
+  $('#side-summary').textContent = '';
+  $('#side-result-summary').textContent = '';
+  try {
+    const canvas = await fileToCanvas(file);
+    const preview = $('#side-preview');
+    preview.width = canvas.width;
+    preview.height = canvas.height;
+    preview.getContext('2d').drawImage(canvas, 0, 0);
+    preview.hidden = false;
+    $('#side-drop-text').hidden = true;
+    showModelStatus('Checking your side photo…');
+    const analysis = await analyze(canvas);
+    hideModelStatus();
+    const result = sidePhotoChecks(analysis.poses, imageStats(canvas));
+    renderChecks($('#side-checks'), result.checks);
+    if (!result.ok) {
+      $('#side-summary').textContent = 'This side photo was not used. You can still try on without it.';
+      return;
+    }
+    const profile = sideProfileOf(analysis);
+    if (!profile) {
+      $('#side-summary').textContent = 'We could not trace a clear side outline. This photo was not used.';
+      return;
+    }
+    state.side = { canvas, analysis, profile };
+    $('#side-summary').textContent = sideSummary(profile);
+  } catch (err) {
+    hideModelStatus();
+    renderChecks($('#side-checks'), [{ ok: false, level: 'block', message: err.message || 'Could not read that side photo.' }]);
+  }
+}
+
+async function onSideResultFile(file) {
+  state.sideResult = null;
+  if (!state.side) {
+    $('#side-result-summary').textContent = 'Add and pass the side photo check first.';
+    return;
+  }
+  try {
+    const canvas = await fileToCanvas(file);
+    const analysis = await analyze(canvas);
+    const profile = sideProfileOf(analysis);
+    const comparison = compareSideProfiles(state.side.profile, profile);
+    state.sideResult = { canvas, analysis, profile, comparison };
+    $('#side-result-summary').textContent = comparison.verdict === 'unverifiable'
+      ? 'Side result could not be verified from this image.'
+      : `Side result: ${comparison.verdict}. ${comparison.checks.map((c) => c.message).join(' ')}`;
+  } catch (err) {
+    $('#side-result-summary').textContent = err.message || 'Could not read that side result.';
+  }
+}
+
 // Short labels: these selects are narrow.
 const STRETCH_LABEL = { none: 'Little stretch', some: 'Some stretch', high: 'Very stretchy' };
 const TYPE_LABEL = { dress: 'Dress', top: 'Top', overBump: 'Over-bump bottoms', underBump: 'Under-bump bottoms' };
@@ -144,14 +225,35 @@ async function onGarmentFiles(files) {
   for (const file of files.slice(0, room)) {
     try {
       const canvas = await fileToCanvas(file);
-      state.rack.push({
+      const entry = {
         dataUrl: canvasToDataUrl(canvas),
         title: file.name.replace(/\.[a-z]+$/i, '').replace(/[-_]+/g, ' ').slice(0, 120),
         type: 'dress',
         stretch: 'some',
         price: '',
         perWeek: '2',
-      });
+        profile: normalizeProfile({ source: 'user' }),
+        classification: null,
+        features: null,
+        featuresPromise: null,
+        typeConfirmed: false,
+      };
+      state.rack.push(entry);
+      // Local classification and feature extraction. No image leaves the browser
+      // for this step, and the shopper can always override the suggestion.
+      entry.featuresPromise = analyzeGarmentImage(canvas, { type: entry.type })
+        .then((result) => {
+          entry.features = result.features;
+          entry.classification = result.classification;
+          if (!entry.typeConfirmed && result.classification.type && result.classification.confidence >= 0.55) {
+            entry.type = result.classification.type;
+          }
+          renderRackList();
+        })
+        .catch(() => {
+          entry.features = null;
+          entry.classification = null;
+        });
     } catch (err) {
       problems.push(`${file.name}: ${err.message || 'could not read that image.'}`);
     }
@@ -159,6 +261,46 @@ async function onGarmentFiles(files) {
   $('#garment-error').textContent = problems.join(' ');
   $('#garment-error').hidden = !problems.length;
   renderRackList();
+}
+
+function profileDetails(g) {
+  const p = g.profile || normalizeProfile({ source: 'user' });
+  const update = (key, value) => {
+    g.profile = { ...p, [key]: value, source: 'user' };
+    Object.assign(p, g.profile);
+    renderPlan();
+  };
+  const select = (label, key, options) => {
+    const s = el('select', { 'aria-label': label }, ...Object.entries(options).map(([v, text]) => el('option', { value: v }, text)));
+    s.value = p[key] ?? '';
+    s.addEventListener('change', () => update(key, s.value));
+    return el('label', {}, label, s);
+  };
+  const text = (label, key, placeholder) => {
+    const i = el('input', { type: 'text', placeholder, 'aria-label': label });
+    i.value = p[key] || '';
+    i.addEventListener('input', () => update(key, i.value));
+    return el('label', {}, label, i);
+  };
+  const check = (label, key) => {
+    const i = el('input', { type: 'checkbox', 'aria-label': label });
+    i.checked = p[key] === true;
+    i.addEventListener('change', () => update(key, i.checked));
+    return el('label', {}, i, ` ${label}`);
+  };
+  const verified = check('I checked these details', 'verified');
+  return el('details', { class: 'profile-details' },
+    el('summary', {}, 'Fabric and fit details'),
+    el('div', { class: 'profile-grid' },
+      text('Composition', 'composition', 'e.g. 95% cotton, 5% elastane'),
+      select('Length', 'length', { unknown: 'Unknown', mini: 'Mini', knee: 'Knee', midi: 'Midi', maxi: 'Maxi' }),
+      select('Fabric weight', 'fabricWeight', { unknown: 'Unknown', light: 'Light', medium: 'Medium', heavy: 'Heavy' }),
+      select('Nursing access', 'nursingAccess', { unknown: 'Unknown', none: 'None', buttons: 'Buttons', zip: 'Zip', panel: 'Nursing panel', wrap: 'Wrap' }),
+      select('Stretch (from product details)', 'stretch', { unknown: 'Unknown', low: 'Low', medium: 'Medium', high: 'High' }),
+      check('Adjustable waistband', 'adjustableWaistband'),
+      check('Maternity panel', 'maternityPanel'),
+      check('Wrap design', 'wrap'),
+      verified));
 }
 
 function renderRackList() {
@@ -186,10 +328,19 @@ function renderRackList() {
     return el('li', { class: 'rack-item' },
       el('img', { src: g.dataUrl, alt: '' }),
       el('div', { class: 'fields' }, el('div', { class: 'name-row' }, name, remove),
-        select('Garment type', TYPE_LABEL, g.type, (v) => { g.type = v; }),
-        select('Fabric', STRETCH_LABEL, g.stretch, (v) => { g.stretch = v; }),
+        select('Garment type', TYPE_LABEL, g.type, (v) => { g.type = v; g.typeConfirmed = true; }),
+        select('Fabric', STRETCH_LABEL, g.stretch, (v) => {
+          g.stretch = v;
+          g.profile = { ...(g.profile || normalizeProfile({ source: 'user' })), stretch: { none: 'low', some: 'medium', high: 'high' }[v] };
+        }),
         number('Price', g.price, { min: '0', step: 'any', placeholder: 'optional' }, (v) => { g.price = v; }),
-        number('Wears a week', g.perWeek, { min: '0', max: '14', step: 'any' }, (v) => { g.perWeek = v; })));
+        number('Wears a week', g.perWeek, { min: '0', max: '14', step: 'any' }, (v) => { g.perWeek = v; }),
+        g.classification?.type
+          ? el('p', { class: `classification${g.typeConfirmed ? ' confirmed' : ''}` }, g.typeConfirmed
+            ? `Type confirmed by you: ${TYPE_LABEL[g.type]}.`
+            : `Local estimate: ${TYPE_LABEL[g.classification.type]} (${Math.round(g.classification.confidence * 100)}% confidence). Change it if it is wrong.`)
+          : '',
+        profileDetails(g)));
   }));
   $('#currency-wrap').hidden = !state.rack.length;
   $('#garment-file').closest('.drop').hidden = state.rack.length >= MAX_RACK;
@@ -269,7 +420,34 @@ async function tryOnce(base, garment, attempt, { index = 0, onChecking }) {
     if (pre.poses.length) resultCanvas = slimWarp(resultCanvas, pre.poses[0], sim);
   }
   const check = await shapeCheck(base, resultCanvas);
-  return { attempt, res, base, resultCanvas, shapeMs: performance.now() - t0, sim, ...check };
+  const verification = verifyBody({
+    before: check.before,
+    after: check.after,
+    cmp: check.cmp,
+    beforeLandmarks: base.analysis.poses[0],
+    afterLandmarks: check.analysis?.poses?.[0],
+    side: state.sideResult?.comparison,
+  });
+  let fidelity = { verdict: 'unverifiable', score: null, confidence: 0, checks: [], notes: ['Garment analysis was not available.'] };
+  const t1 = performance.now();
+  try {
+    await garment.featuresPromise;
+    const personMask = check.analysis?.masks?.[0];
+    if (garment.features && personMask) {
+      const resultFeatures = await analyzeGarmentImage(resultCanvas, {
+        personMask,
+        landmarks: check.analysis.poses[0],
+        type: garment.type,
+      });
+      fidelity = compareGarmentFidelity(garment.features, resultFeatures.features);
+    }
+  } catch {
+    fidelity = { verdict: 'unverifiable', score: null, confidence: 0, checks: [], notes: ['Garment analysis could not run.'] };
+  }
+  return {
+    attempt, res, base, resultCanvas, shapeMs: performance.now() - t0, sim, ...check,
+    verification, fidelity, analysisMs: performance.now() - t1,
+  };
 }
 
 // A tighter crop for the second attempt. Falls back to the same photo if the crop can't be read.
@@ -291,7 +469,7 @@ function stopProgress() { clearInterval(timerHandle); $('#progress').hidden = tr
 
 function clearResults() {
   $('#step-result').hidden = false;
-  for (const id of ['#verdict', '#viewer', '#shape-checks', '#attempt-log', '#rack-results']) $(id).replaceChildren();
+  for (const id of ['#verdict', '#viewer', '#shape-checks', '#attempt-log', '#rack-results', '#verification', '#fidelity']) $(id).replaceChildren();
   $('#verdict').hidden = true;
   for (const id of ['#shape-notes', '#timing', '#rack-summary']) $(id).textContent = '';
   state.results = null;
@@ -329,7 +507,8 @@ async function runSingle(garment, base) {
       const run = await tryOnce(base, garment, attempt, { onChecking: () => { $('#progress-text').textContent = 'Checking your shape was kept…'; } });
       attempts.push(run);
       renderAttemptLog(attempts);
-      if (run.cmp.verdict !== 'fail' || garment.sample) break;
+      if (run.cmp.verdict !== 'fail' && run.verification?.frontVerdict !== 'fail') break;
+      if (garment.sample) break;
       if (attempt === 1) base = await croppedBase(base);
     }
     stopProgress();
@@ -376,7 +555,7 @@ async function retryRackItem(item) {
   const { base } = state.results;
   try {
     // After an error, repeat the same request: same idempotency key, so it is never charged twice.
-    const reshaped = item.run?.cmp.verdict === 'fail';
+    const reshaped = item.run?.cmp.verdict === 'fail' || item.run?.verification?.frontVerdict === 'fail';
     if (reshaped) item.retried = true;
     const attempt = item.retried ? 2 : 1;
     await runRackItem(item, attempt === 2 ? await croppedBase(base) : base, attempt);
@@ -411,15 +590,17 @@ function resultEntry(item) {
   const { garment: g, run } = item;
   const plan = state.chart && planFor(g);
   const size = plan?.mode === 'measured' ? plan.later || plan.now : null;
-  const input = { ...readForm(), garment: g.type, stretch: g.stretch };
+  const input = { ...readForm(), garment: g.type, stretch: g.stretch, profile: g.profile, growthRate: state.growthMode, history: state.history };
   const weeks = size && usableWeeks(input, state.chart, size, plan.targetWeek);
   const price = Number(g.price) > 0 ? Number(g.price) : null;
   const cost = costPerWear({ price, perWeek: Number(g.perWeek), weeks });
   return {
     item, plan, size, weeks, price, cost,
     name: garmentName(g),
-    verdict: item.error ? 'error' : run.cmp.verdict,
-    checks: run?.cmp.checks,
+    verdict: item.error ? 'error' : (run.verification?.verdict || run.cmp.verdict),
+    checks: run?.verification?.checks || run?.cmp.checks,
+    verification: run?.verification || null,
+    fidelity: run?.fidelity || null,
     perWear: cost?.high ?? null, // rank on the cautious figure
     wears: cost?.wears.low ?? 0,
   };
@@ -487,7 +668,7 @@ function renderReportFor(entries, basket = null) {
 
 function openViewer(item) {
   $('#compare-title').textContent = garmentName(item.garment);
-  $('#compare-body').replaceChildren(buildViewer(item.run, { hidden: item.run.cmp.verdict === 'fail', dev: state.dev }));
+  $('#compare-body').replaceChildren(buildViewer(item.run, { hidden: item.run.verification?.verdict === 'fail', dev: state.dev }));
   $('#compare').showModal();
 }
 
@@ -499,9 +680,11 @@ function rackCard(entry, final) {
     pass: 'Shape kept',
     warn: worst?.message,
     fail: worst?.message || run?.cmp.notes[0],
+    unverifiable: 'Body shape could not be verified',
     error: item.error,
   }[verdict];
   const hidden = verdict === 'fail' || verdict === 'error';
+  const fabric = analyzeFabric(garment.profile, { garmentType: garment.type, stage: 'pregnant' });
   const card = el('li', { class: `rack-card${final && best ? ' best' : ''}` },
     hidden
       ? el('div', { class: 'wait' }, verdict === 'fail' ? 'Preview hidden because it changed your shape.' : 'The try-on did not finish.')
@@ -509,9 +692,14 @@ function rackCard(entry, final) {
     el('div', { class: 'head' }, el('span', {}, final ? `${rank}. ${garmentName(garment)}` : garmentName(garment)),
       final && best ? el('span', { class: 'best-tag' }, 'Best pick') : ''),
     el('p', { class: `shape ${verdict}` }, shapeText),
-    el('p', {}, fit.text));
+    el('p', {}, fit.text),
+    el('p', { class: 'profile-line' }, fabricLabel(fabric)),
+    entry.fidelity ? el('p', { class: `fidelity-line ${entry.fidelity.verdict}` }, fidelityLabel(entry.fidelity)) : '');
   const cost = costText(entry);
   if (cost) card.append(el('p', {}, `${cost}.`));
+  if (entry.verification?.confidence) {
+    card.append(el('p', { class: 'hint' }, `Body check: ${confidenceText(entry.verification.confidence)}.`));
+  }
   if (run) {
     const took = `Clothsy took ${sec(run.res.timing.totalMs)}`;
     card.append(el('p', { class: 'timing' }, state.sample ? `${took} when this was recorded` : run.res.cached ? 'Cached, no credit used' : `Ready in ${sec(run.res.timing.totalMs)}`));
@@ -553,7 +741,9 @@ function showVerdict(kind, title, text) {
 function renderAttemptLog(attempts) {
   $('#attempt-log').replaceChildren(...attempts.map((a) => {
     const worst = a.cmp.checks.find((c) => c.status === 'fail') || a.cmp.checks.find((c) => c.status === 'warn');
-    const what = a.cmp.verdict === 'pass' ? 'shape kept'
+    const verdict = a.verification?.verdict || a.cmp.verdict;
+    const what = verdict === 'pass' ? 'shape kept'
+      : verdict === 'unverifiable' ? 'could not verify the body shape'
       : worst ? worst.message[0].toLowerCase() + worst.message.slice(1) : (a.cmp.notes[0] || 'could not check');
     const extra = [a.res.cached ? 'cached, no credit used' : null, a.sim ? `simulated ${Math.round((1 - a.sim) * 100)}% slimming` : null]
       .filter(Boolean).join(', ');
@@ -564,30 +754,59 @@ function renderAttemptLog(attempts) {
 function renderResult(attempts) {
   const last = attempts[attempts.length - 1];
   const { cmp } = last;
+  const verification = last.verification;
+  const verdict = verification?.verdict || cmp.verdict;
 
-  if (cmp.verdict === 'pass') {
+  if (verdict === 'pass') {
     const height = cmp.checks.some((c) => c.key === 'height' && c.status !== 'skip');
     showVerdict('pass', 'Your shape was kept', `We measured the width of your bump and hips${height ? ' and your height' : ''} on your photo and on the preview. They match. A front view can't show how far your bump sticks out, so under a loose garment, check that it still looks like you.`);
-  } else if (cmp.verdict === 'warn') {
-    showVerdict('warn', 'Shown with a warning', 'We measured a small change. Look closely before relying on this preview.');
+  } else if (verdict === 'warn') {
+    showVerdict('warn', 'Shown with a warning', 'We measured a small change or the pose was different. Look closely before relying on this preview.');
+  } else if (verdict === 'unverifiable') {
+    showVerdict('unverifiable', 'We could not verify this preview', 'The pose, clothing or image quality prevented a reliable comparison. It is not a best pick. You can try another photo with a similar pose and fitted clothing.');
   } else {
-    showVerdict('fail', 'We hid this preview', `The AI changed your body shape, and it happened again when we retried. We won't show you a preview that misrepresents your body. Try another photo (plain fitted clothes, arms away from your sides) or another garment.`);
+    showVerdict('fail', 'We hid this preview', `The AI changed your body shape${attempts.length > 1 ? ', and it happened again when we retried' : ''}. We won't show you a preview that misrepresents your body. Try another photo (plain fitted clothes, arms away from your sides) or another garment.`);
   }
 
-  $('#viewer').replaceChildren(buildViewer(last, { hidden: cmp.verdict === 'fail', dev: state.dev }));
+  $('#viewer').replaceChildren(buildViewer(last, { hidden: verdict === 'fail', dev: state.dev }));
   renderReportFor(rankRack([resultEntry(state.single)]));
   if (state.dev) window.__bt = { attempts };
 
-  const ICON = { pass: '✓', warn: '!', fail: '✕', skip: '–' };
-  $('#shape-checks').replaceChildren(...cmp.checks.map((c) => el('li', { class: c.status === 'pass' ? 'ok' : c.status },
-    el('span', { class: 'ico', 'aria-hidden': 'true' }, ICON[c.status]),
+  const ICON = { pass: '✓', warn: '!', fail: '✕', skip: '–', unverifiable: '–' };
+  const checks = verification?.checks || cmp.checks;
+  $('#shape-checks').replaceChildren(...checks.map((c) => el('li', { class: c.status === 'pass' ? 'ok' : c.status },
+    el('span', { class: 'ico', 'aria-hidden': 'true' }, ICON[c.status] || '–'),
     el('span', {}, c.message),
     el('span', { class: 'nums' }, c.before == null ? '' : `${c.before.toFixed(2)} → ${c.after.toFixed(2)}`))));
-  $('#shape-notes').textContent = cmp.notes.join(' ');
+  $('#shape-notes').textContent = (verification?.notes || cmp.notes).join(' ');
+
+  const verify = $('#verification');
+  verify.replaceChildren(
+    el('p', {}, el('b', {}, VERDICT_LABEL[verdict] || 'Verification'),
+      verification?.confidence ? ` · ${confidenceText(verification.confidence)}` : ''),
+    ...(verification?.pose?.state === 'different'
+      ? [el('p', { class: 'hint' }, `Pose changed by about ${Math.round(verification.pose.angleDelta)}°. The comparison accounts for this and is less certain.`)]
+      : []),
+    ...(verification?.sideVerdict && verification.sideVerdict !== 'not-checked'
+      ? [el('p', { class: 'hint' }, `Side profile: ${verification.sideVerdict}.`)]
+      : []));
+
+  const fidelity = last.fidelity;
+  const fidelityRoot = $('#fidelity');
+  fidelityRoot.replaceChildren(
+    el('p', {}, el('b', {}, fidelityLabel(fidelity))),
+    ...(fidelity?.checks?.length
+      ? [el('ul', { class: 'fidelity-list' }, ...fidelity.checks.map((c) => el('li', { class: c.status },
+        el('span', { class: 'dot', 'aria-hidden': 'true' }, c.status === 'pass' ? '✓' : c.status === 'fail' ? '✕' : '!'),
+        el('span', {}, c.message),
+        el('span', { class: 'score' }, `${Math.round((c.score ?? 0) * 100)}%`))))]
+      : []),
+    ...(fidelity?.notes?.length ? [el('p', { class: 'hint' }, fidelity.notes.join(' '))] : []));
 
   const t = last.res.timing;
   const total = attempts.reduce((s, a) => s + a.res.timing.totalMs, 0);
   $('#timing').textContent = `Clothsy try-on: ${sec(t.totalMs)} (upload ${sec(t.uploadMs)} · render ${sec(t.renderMs)} · download ${sec(t.downloadMs)}) · shape check ${Math.round(last.shapeMs)} ms`
+    + (last.analysisMs != null ? ` · local garment check ${Math.round(last.analysisMs)} ms` : '')
     + (attempts.length > 1 ? ` · ${attempts.length} attempts, ${sec(total)} in total` : '')
     + (last.res.mode === 'mock' ? ' · mock mode' : '');
 }
@@ -597,7 +816,14 @@ function readForm() {
   return Object.fromEntries(new FormData($('#size-form')).entries());
 }
 
-const planFor = (g) => planSizes({ ...readForm(), garment: g.type, stretch: g.stretch }, state.chart);
+const planFor = (g) => planSizes({
+  ...readForm(),
+  garment: g.type,
+  stretch: g.stretch,
+  profile: g.profile,
+  growthRate: state.growthMode,
+  history: state.history,
+}, state.chart);
 
 function planDetail(plan) {
   const tile = (lbl, val) => el('div', { class: 'tile' }, el('div', { class: 'lbl' }, lbl), el('div', { class: 'big' }, val || '—'));
@@ -608,8 +834,60 @@ function planDetail(plan) {
       tile(`Still fits at week ${plan.targetWeek}`, plan.later?.label)));
   }
   kids.push(el('p', { class: 'headline' }, plan.headline));
+  if (plan.projections) {
+    kids.push(el('ul', { class: 'projections' }, ...Object.entries(plan.projections).map(([week, p]) =>
+      el('li', {}, `Week ${week}: ${p.size?.label || 'no size on this chart'}`))));
+  }
+  if (plan.projectionRange && plan.projectionRange.low?.label !== plan.projectionRange.high?.label) {
+    kids.push(el('p', { class: 'projection-range' },
+      `Across the growth range, week ${plan.targetWeek} could be ${plan.projectionRange.low?.label || 'no size'} to ${plan.projectionRange.high?.label || 'no size'}. Treat this as a range, not a precise prediction.`));
+  }
+  if (plan.growth?.model) kids.push(el('p', { class: 'hint' }, describeGrowthModel(plan.growth.model)));
   if (plan.details.length) kids.push(el('ul', {}, ...plan.details.map((d) => el('li', {}, d))));
   return kids;
+}
+
+function saveHistory() {
+  try {
+    if (state.persistHistory) localStorage.setItem(HISTORY_KEY, JSON.stringify(state.history));
+    else localStorage.removeItem(HISTORY_KEY);
+  } catch { /* storage can be unavailable */ }
+}
+
+function addHistory() {
+  const form = readForm();
+  const entry = {
+    week: Number(form.week),
+    bust: Number(form.bust) || null,
+    underBump: Number(form.underBump) || null,
+    bump: Number(form.bump) || null,
+    recordedAt: new Date().toISOString().slice(0, 10),
+  };
+  if (!Number.isFinite(entry.week) || entry.week < 1 || entry.week > 42) {
+    $('#history-summary').textContent = 'Enter a week from 1 to 42 first.';
+    return;
+  }
+  if (![entry.bust, entry.underBump, entry.bump].some((v) => v > 0)) {
+    $('#history-summary').textContent = 'Enter at least one measurement before saving it.';
+    return;
+  }
+  // One entry per week, so a correction replaces the old value.
+  state.history = [...state.history.filter((h) => Number(h.week) !== entry.week), entry]
+    .sort((a, b) => Number(a.week) - Number(b.week));
+  saveHistory();
+  renderHistorySummary();
+  renderPlan();
+}
+
+function renderHistorySummary() {
+  const elSummary = $('#history-summary');
+  if (!elSummary) return;
+  if (!state.history.length) {
+    elSummary.textContent = 'No measurements saved. Personal projections need at least 4 weeks of entries.';
+    return;
+  }
+  const model = state.chart ? buildGrowthModel(state.history, state.chart, state.growthMode) : null;
+  elSummary.textContent = `${state.history.length} saved week${state.history.length === 1 ? '' : 's'}. ${model ? describeGrowthModel(model) : ''}`;
 }
 
 // With pieces on the rack, each one brings its own type and fabric, so the form stops asking.
@@ -624,8 +902,9 @@ function renderPlan() {
   // Once a piece has a row on the tape, repeating its size in words adds nothing.
   $('#size-result').replaceChildren(...(rack.length > 1
     ? rack.filter((g) => { const p = planFor(g); return p.mode !== 'measured' || !p.now; }).map((g) => el('div', { class: 'plan-row' }, el('b', {}, garmentName(g)), planFor(g).headline))
-    : planDetail(rack.length ? planFor(rack[0]) : planSizes(input, state.chart))));
+    : planDetail(rack.length ? planFor(rack[0]) : planSizes({ ...input, growthRate: state.growthMode, history: state.history }, state.chart))));
   renderWeeks(input, weekNow);
+  renderHistorySummary();
   const leastStretch = ['none', 'some', 'high'].find((v) => rack.some((g) => g.stretch === v));
   renderLimits({ stretch: leastStretch || input.stretch });
   renderRack();
@@ -638,7 +917,7 @@ function renderWeeks(form, week) {
   const target = Number(form.targetWeek);
   $('#target-out').textContent = `week ${target}`;
   const rowFor = (g, size, label, pick) => {
-    const input = { ...form, garment: g.type, stretch: g.stretch };
+    const input = { ...form, garment: g.type, stretch: g.stretch, profile: g.profile, growthRate: state.growthMode, history: state.history };
     const segments = fitSegments(input, chart, size);
     if (!segments) return null;
     const { fast, typical, measure } = roomAt(input, chart, size, target);
@@ -674,7 +953,9 @@ function renderLimits(input) {
       : 'The picture can\'t show how the fabric stretches over your bump or how it recovers after wear.'],
     ['Length on a growing bump.', 'As your bump grows, front hems and waistbands ride up. A dress that reaches your knee today can sit noticeably higher in the third trimester.'],
     ['Fabric weight and drape.', 'An AI image can\'t show if the fabric is thin, clingy, heavy or see-through.'],
-    ['Bump depth.', 'A front photo shows how wide your bump is, not how far it sticks out, so we can only check width.'],
+    ['Bump depth.', state.side
+      ? sideSummary(state.side.profile)
+      : 'A front photo shows how wide your bump is, not how far it sticks out. Add an optional side photo for a relative side-profile check. A single photo cannot measure centimetres.'],
     ['Colour.', 'Colours vary between the AI image, your screen and the real garment.'],
     ['It is a preview, not a fit guarantee.', 'The try-on is an AI image. Use it to judge style, and the size planner to choose a size.'],
   ];
@@ -733,7 +1014,7 @@ function saveSample() {
     currency: currency(),
     form: readForm(),
     person: canvasToDataUrl((state.results ? state.results.base : state.single.run.base).canvas),
-    items: items.filter((i) => i.run && !i.run.sim && i.run.attempt === 1).map(({ garment: { dataUrl, ...g }, run: { res } }) => ({
+    items: items.filter((i) => i.run && !i.run.sim && i.run.attempt === 1).map(({ garment: { dataUrl, features, featuresPromise, classification, typeConfirmed, ...g }, run: { res } }) => ({
       ...g, garment: dataUrl, image: res.image, mode: res.mode, timing: res.timing,
     })),
   };
@@ -744,6 +1025,9 @@ function saveSample() {
 
 // ---------- End session ----------
 async function endSession() {
+  state.history = [];
+  state.persistHistory = false;
+  try { localStorage.removeItem(HISTORY_KEY); } catch { /* ignore */ }
   try {
     await fetch(api('session/end'), { method: 'POST', headers: { 'X-Session-Id': state.sessionId } });
   } catch { /* server unreachable: nothing stored there anyway */ }
@@ -766,6 +1050,28 @@ wireConsent();
 loadStatus();
 loadChart();
 $('#person-file').addEventListener('change', (e) => e.target.files[0] && onPersonFile(e.target.files[0]));
+$('#side-file').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (file) onSideFile(file);
+});
+$('#side-result-file').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (file) onSideResultFile(file);
+});
+$('#growth-mode').addEventListener('change', (e) => {
+  state.growthMode = e.target.value;
+  renderPlan();
+});
+$('#history-add').addEventListener('click', addHistory);
+$('#history-persist').checked = state.persistHistory;
+$('#history-persist').addEventListener('change', (e) => {
+  state.persistHistory = e.target.checked;
+  saveHistory();
+  renderHistorySummary();
+});
+renderHistorySummary();
 $('#garment-file').addEventListener('change', (e) => {
   const files = [...e.target.files];
   e.target.value = ''; // so a removed photo can be added again
@@ -776,4 +1082,5 @@ $('#size-form').addEventListener('input', renderPlan);
 $('#end-session').addEventListener('click', endSession);
 window.addEventListener('pagehide', () => {
   navigator.sendBeacon?.(api(`session/end?sid=${encodeURIComponent(state.sessionId)}`));
+  terminateGarmentWorker();
 });

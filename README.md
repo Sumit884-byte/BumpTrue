@@ -32,7 +32,8 @@ Requires Node.js 22.9 or later. There are no npm dependencies.
 ```bash
 cp .env.example .env        # optional: add CLOTHSY_API_KEY for live try-ons
 npm start                   # downloads the body model once, then http://localhost:3000
-npm test                    # 44 unit and server tests
+npm test                    # 70 unit and server tests
+npm run bench               # timings for the Phase 3 browser logic (synthetic images)
 ```
 
 Without a key the app runs in **mock mode**: the "try-on" returns your own photo, so the whole flow works for free. A *Test tools* panel can simulate an AI that slims the body (on the first attempt only, or on every attempt), which shows the retry and hide paths.
@@ -60,6 +61,18 @@ A saved run lets people see the whole flow without a photo, a credit or a runnin
 2. Put the file at `public/sample/rack.json`, fill in its `credit` field if the photo needs attribution, and set `window.BUMPTRUE_SAMPLE = 'sample/rack.json'` in `public/config.js`.
 
 The page then offers *See a sample rack* and says whether the images are real Clothsy results or mock ones. No sample is included yet.
+
+## Phase 3: advanced verification
+
+Everything below runs in the browser and costs no credits. Details, limits and measured timings are in [`docs/phase-3.md`](docs/phase-3.md).
+
+- **Side profile (optional).** A side photo is checked before any credit is spent and gives a *relative* bump protrusion (in torso lengths, not centimetres). A single uncalibrated photo cannot support centimetres, so none are shown. Clothsy's documentation does not describe side-view support, so side-view *renders* stay off. `/api/status` reports `capabilities.sideProfileRender: false`.
+- **Body verification.** The existing shape check is combined with body proportions (shoulder-to-hip, torso-to-leg) and a pose-difference measure. The result is `pass`, `warn`, `fail` or an explicit `unverifiable`, with a confidence score. A front-view failure is never downgraded.
+- **Garment fidelity.** Colour, texture and print are compared between the product photo and the try-on, separately from body shape. A garment failure cannot become the best pick, and it cannot override a body-shape failure. Logos and text are only compared if OCR text is supplied; no OCR engine is bundled.
+- **Local garment classification.** A silhouette heuristic suggests dress, top or bottoms with a stated confidence. You can always change it. Stretch and fabric are never guessed from a photo.
+- **Fabric and fit details.** Composition, length, weight, nursing access and stretch are entered by you or taken from a product specification. Pressure, breathability and postpartum notes appear only when those details exist, and are labelled as such. A stretch value is counted once, never added to the chart's allowance as well.
+- **Personal growth projection.** With four or more saved measurement weeks, a robust line fit (Theil-Sen with leave-one-out rejection) replaces the chart's growth rate, and the plan shows a range. Saving is off until you tick *Remember on this device*, and *End session* deletes it. These are clothing-fit estimates, not medical predictions.
+- **Performance.** Garment analysis runs in a module Web Worker with a main-thread fallback, on an image downscaled to 192 px. The person mask from the shape check is reused, so garment analysis adds no pose inference.
 
 ## How it works
 
@@ -92,6 +105,13 @@ size planner (pure JS, local only)
 | `public/js/vision.js` | MediaPipe Pose Landmarker (landmarks + segmentation mask), image helpers |
 | `public/js/sim.js` | Deliberate slimming warp, for tests and calibration only |
 | `public/data/size-chart.json` | Size chart and growth assumptions |
+| `public/js/core/profile.js` | Side-photo check and relative side-profile measurement (pure, tested) |
+| `public/js/core/verification.js` | Body proportions, pose difference, confidence and the unverifiable state (pure, tested) |
+| `public/js/core/garment.js` | Garment colour, texture and print comparison (pure, tested) |
+| `public/js/core/classify.js` | Local garment-type heuristic (pure, tested) |
+| `public/js/core/fabric.js` | Fabric profile and stretch handling (pure, tested) |
+| `public/js/core/personalization.js` | Robust personal growth model (pure, tested) |
+| `public/js/workers/garment-worker.js` | Runs garment analysis off the main thread |
 
 ### Shape check details
 
@@ -124,7 +144,7 @@ Run on 5 openly licensed photos (Wikimedia Commons, CC BY / CC BY-SA; 4 of the w
 | Real try-on that drew a straight dress over a bump | **fails** (bump −15%), preview hidden |
 | Same photo and garment, second run | Clothsy kept the outline width (bump +4%): passes |
 
-The last two rows are the honest limit: from the front, a bump mostly sticks out *towards* the camera. The check reliably catches sideways slimming, but under a loose garment it can't confirm the bump's depth. The pass message says so. A side-view photo would close this gap (future work).
+The last two rows are the honest limit: from the front, a bump mostly sticks out *towards* the camera. The check reliably catches sideways slimming, but under a loose garment it can't confirm the bump's depth. The pass message says so. An optional side photo (Phase 3) gives a relative check of bump protrusion, but it has not been calibrated against real Clothsy side renders.
 
 ### Clothsy API usage
 
