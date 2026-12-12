@@ -25,7 +25,7 @@
     <!-- 1. Consent -->
     <section id="consent" class="card">
       <h2><span class="num">1</span> Before we start</h2>
-      <p>Your photo is sent to the Clothsy try-on service to make one preview. It is kept in memory only for this session and deleted when you press <b>End session</b> (or after 30 minutes). We never ask for or store your due date, and your measurements stay in this browser.</p>
+      <p>Your photo is sent to the Clothsy try-on service to make your previews. It is kept in memory only for this session and deleted when you press <b>End session</b> (or after 30 minutes). We never ask for or store your due date, and your measurements stay in this browser.</p>
       <label class="check"><input type="checkbox" id="c-adult"> I am 18 or older, and the photo is of me.</label>
       <label class="check"><input type="checkbox" id="c-photo"> I agree to my photo being used to make a try-on preview.</label>
       <label class="field" id="access-wrap" hidden>Demo access code
@@ -37,7 +37,7 @@
     <div id="app" hidden>
       <!-- 2. Photo + garment -->
       <section class="card" id="step-inputs">
-        <h2><span class="num">2</span> Your photo and the garment</h2>
+        <h2><span class="num">2</span> Your photo and your rack</h2>
         <div class="two">
           <div>
             <h3>Your photo</h3>
@@ -51,16 +51,14 @@
             <ul id="photo-checks" class="checks"></ul>
           </div>
           <div>
-            <h3>The garment</h3>
-            <p class="hint">A product photo from the shop, ideally on a plain background.</p>
+            <h3>Your rack</h3>
+            <p class="hint">Add up to 4 product photos, ideally on a plain background. We try them all on and rank them by how well they kept your shape and how long they will fit.</p>
             <label class="drop" for="garment-file">
-              <input type="file" id="garment-file" accept="image/jpeg,image/png,image/webp">
-              <span id="garment-drop-text">Choose a product photo</span>
-              <img id="garment-preview" alt="Garment preview" hidden>
+              <input type="file" id="garment-file" accept="image/jpeg,image/png,image/webp" multiple>
+              <span id="garment-drop-text">Choose product photos</span>
             </label>
-            <label class="field">Garment name
-              <input type="text" id="garment-title" maxlength="120" placeholder="e.g. Jersey wrap maternity dress">
-            </label>
+            <p id="garment-error" class="status" role="alert" hidden></p>
+            <ul id="rack-list" class="rack-list"></ul>
           </div>
         </div>
         <div class="actions">
@@ -74,6 +72,7 @@
               <option value="off">Off</option>
               <option value="first">First attempt only (retry passes)</option>
               <option value="all">Every attempt (preview is hidden)</option>
+              <option value="alternate">Every second piece on the rack</option>
             </select>
           </label>
           <label class="field">Slimming strength
@@ -95,6 +94,8 @@
           <div><div id="progress-text">Sending to Clothsy…</div><div id="progress-timer" class="timer">0.0 s</div></div>
         </div>
         <div id="verdict" class="verdict" hidden></div>
+        <p id="rack-summary" class="timing" aria-live="polite"></p>
+        <ol id="rack-results" class="rack-results"></ol>
         <div id="figures" class="figures"></div>
         <ul id="shape-checks" class="checks"></ul>
         <p id="shape-notes" class="hint"></p>
@@ -127,7 +128,7 @@
           <label class="field">Bump <small>fullest point of the bump</small>
             <input name="bump" type="number" min="60" max="180" step="0.5" inputmode="decimal" placeholder="e.g. 98">
           </label>
-          <label class="field">Garment type
+          <label class="field" data-single>Garment type
             <select name="garment">
               <option value="dress">Dress</option>
               <option value="top">Top</option>
@@ -135,7 +136,7 @@
               <option value="underBump">Bottoms, under-bump waist</option>
             </select>
           </label>
-          <label class="field">Fabric
+          <label class="field" data-single>Fabric
             <select name="stretch">
               <option value="none">Little or no stretch (woven)</option>
               <option value="some" selected>Some stretch (jersey)</option>

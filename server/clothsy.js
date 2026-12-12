@@ -5,6 +5,10 @@
 //           GET  /account -> { credits }
 // Docs: https://clothsyai.fabricvton.com/docs/api
 
+import { createLimiter } from './limiter.js';
+
+// Clothsy allows 12 try-on starts a minute per account.
+const STARTS_PER_MINUTE = 12;
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 const BACKOFF_MS = [1000, 2000, 4000];
 
@@ -30,6 +34,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function createClothsy({ apiKey, base, pollMs = 2500, timeoutMs = 150_000, fetchImpl = fetch }) {
   const root = base.replace(/\/$/, '');
+  const takeStartSlot = createLimiter({ max: STARTS_PER_MINUTE, windowMs: 60_000 });
 
   async function call(method, path, { body, headers = {}, timeout = 30_000 } = {}) {
     for (let attempt = 0; ; attempt++) {
@@ -109,13 +114,15 @@ export function createClothsy({ apiKey, base, pollMs = 2500, timeoutMs = 150_000
     return { bytes: Buffer.from(await res.arrayBuffer()), type: res.headers.get('content-type') || 'image/jpeg' };
   }
 
-  // Full try-on with timings for each stage.
-  async function tryOn({ person, garment, title, idempotencyKey }) {
+  // Full try-on with timings for each stage. `uploadImage` lets the caller reuse image ids.
+  async function tryOn({ person, garment, title, idempotencyKey, uploadImage = (img) => upload(img.bytes, img.type) }) {
     const t0 = performance.now();
     const [personImageId, garmentImageId] = await Promise.all([
-      upload(person.bytes, person.type),
-      upload(garment.bytes, garment.type),
+      uploadImage(person),
+      uploadImage(garment),
     ]);
+    const tq = performance.now();
+    await takeStartSlot();
     const t1 = performance.now();
     const started = await start({ personImageId, garmentImageId, title, idempotencyKey });
     const resultUrl = started.status === 'success' && started.resultUrl
@@ -127,7 +134,7 @@ export function createClothsy({ apiKey, base, pollMs = 2500, timeoutMs = 150_000
     return {
       image,
       tryonId: started.id,
-      timing: { uploadMs: t1 - t0, renderMs: t2 - t1, downloadMs: t3 - t2, totalMs: t3 - t0 },
+      timing: { uploadMs: tq - t0, queueMs: t1 - tq, renderMs: t2 - t1, downloadMs: t3 - t2, totalMs: t3 - t0 },
     };
   }
 

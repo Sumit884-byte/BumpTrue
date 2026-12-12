@@ -4,6 +4,7 @@ import { createApp } from '../server/app.js';
 
 // 1×1 JPEG
 const JPEG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+const GARMENT = `data:image/jpeg;base64,${Buffer.from('garment').toString('base64')}`;
 const SID = 'test-session-0123456789';
 
 async function start(env, opts) {
@@ -84,7 +85,7 @@ test('live mode talks to Clothsy with the right contract', async () => {
     const denied = await post(base, '/api/tryon', { person: JPEG, garment: JPEG, consent: true });
     assert.equal(denied.status, 403);
 
-    const res = await post(base, '/api/tryon', { person: JPEG, garment: JPEG, consent: true, title: 'Wrap dress' }, { 'X-Access-Code': 'judge' });
+    const res = await post(base, '/api/tryon', { person: JPEG, garment: GARMENT, consent: true, title: 'Wrap dress' }, { 'X-Access-Code': 'judge' });
     const body = await res.json();
     assert.equal(res.status, 200, JSON.stringify(body));
     assert.equal(body.mode, 'live');
@@ -130,5 +131,35 @@ test('CORS: other origins get no access, and it is off by default', async () => 
     } finally {
       server.close();
     }
+  }
+});
+
+test('rack: parallel try-ons upload her photo once, and ending the session forgets it', async () => {
+  let uploads = 0;
+  const starts = [];
+  const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const fakeFetch = async (url, init = {}) => {
+    if (url.endsWith('/images')) return json(201, { id: `img_${++uploads}` });
+    if (url.endsWith('/tryons')) {
+      starts.push(JSON.parse(init.body));
+      return json(200, { id: `try_${starts.length}`, status: 'success', resultUrl: 'https://cdn.example/r.jpg' });
+    }
+    return new Response(Buffer.from('fakejpeg'), { headers: { 'content-type': 'image/jpeg' } });
+  };
+  const { server, base } = await start({ CLOTHSY_API_KEY: 'clothsy_live_test' }, { fetchImpl: fakeFetch });
+  const image = (text) => `data:image/jpeg;base64,${Buffer.from(text).toString('base64')}`;
+  const tryOn = (garment) => post(base, '/api/tryon', { person: image('her'), garment: image(garment), consent: true });
+  try {
+    const all = await Promise.all(['dress', 'top', 'jeans'].map(tryOn));
+    assert.deepEqual(all.map((r) => r.status), [200, 200, 200]);
+    assert.equal(uploads, 4); // her photo once, plus three garments
+    assert.equal(new Set(starts.map((s) => s.personImageId)).size, 1);
+    assert.equal(new Set(starts.map((s) => s.garmentImageId)).size, 3);
+
+    await post(base, '/api/session/end', {});
+    await tryOn('dress');
+    assert.equal(uploads, 6);
+  } finally {
+    server.close();
   }
 });
