@@ -70,6 +70,17 @@
             </label>
             <div id="model-status" class="status" hidden></div>
             <ul id="photo-checks" class="checks"></ul>
+            <div class="side-photo">
+              <h3>Optional side photo</h3>
+              <p class="hint">Side-on, head to hips, arms clear. This stays in your browser and is checked before any credit is used. We measure relative bump protrusion, not centimetres.</p>
+              <label class="drop" for="side-file">
+                <input type="file" id="side-file" accept="image/jpeg,image/png,image/webp" capture="environment">
+                <span id="side-drop-text">Add a side-view photo</span>
+                <canvas id="side-preview" hidden></canvas>
+              </label>
+              <ul id="side-checks" class="checks"></ul>
+              <p id="side-summary" class="hint" aria-live="polite"></p>
+            </div>
           </div>
           <div>
             <h3>Your rack</h3>
@@ -107,6 +118,11 @@
             </select>
           </label>
           <p class="hint">In mock mode the "try-on" returns your own photo. Turn on slimming to see the retry and hide steps. <a href="calibrate.html">Calibrate thresholds</a></p>
+          <label class="field">Side-view result to compare (test only)
+            <input type="file" id="side-result-file" accept="image/jpeg,image/png,image/webp">
+          </label>
+          <p class="hint">Clothsy side-view rendering is not enabled because the provider does not document support. This local test input compares a side result you already have, without spending a credit.</p>
+          <p id="side-result-summary" class="hint" aria-live="polite"></p>
           <button id="sample-save" class="btn ghost" type="button" disabled>Save this run as the sample</button>
           <p class="hint">Saves the photos and results in one file. Only use photos you have permission to publish.</p>
         </details>
@@ -143,6 +159,8 @@
         <div id="viewer"></div>
         <ul id="shape-checks" class="checks"></ul>
         <p id="shape-notes" class="hint"></p>
+        <div id="verification" class="verification" aria-live="polite"></div>
+        <div id="fidelity" class="fidelity" aria-live="polite"></div>
         <p id="timing" class="timing"></p>
         <ol id="attempt-log" class="log"></ol>
         <p id="lines-key" class="hint key"><span class="k k-s"></span> shoulders <span class="k k-b"></span> bump <span class="k k-h"></span> hips: the lines we measured on each image. We compare ratios, so photo size and distance don't matter.</p>
@@ -187,6 +205,18 @@
               <option value="high">Very stretchy (rib, elastane)</option>
             </select>
           </label>
+          <label class="field">Growth scenario
+            <select id="growth-mode" name="growthRate">
+              <option value="high" selected>Faster growth (cautious)</option>
+              <option value="typical">Typical growth</option>
+              <option value="personal">My measurements (4+ saved)</option>
+            </select>
+          </label>
+          <div class="history">
+            <button id="history-add" class="btn ghost" type="button">Remember these measurements</button>
+            <label class="check"><input type="checkbox" id="history-persist"> Remember on this device</label>
+            <p id="history-summary" class="hint" aria-live="polite"></p>
+          </div>
           <div id="tape" class="tape empty">
             <label class="tape-head" for="target-week">Slide to the week it should still fit: <output id="target-out">week 36</output></label>
             <div class="tape-strip">

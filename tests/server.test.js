@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createApp } from '../server/app.js';
+import { createApp, SESSION_TTL_MS } from '../server/app.js';
 
 // 1×1 JPEG
 const JPEG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
@@ -8,10 +8,11 @@ const GARMENT = `data:image/jpeg;base64,${Buffer.from('garment').toString('base6
 const SID = 'test-session-0123456789';
 
 async function start(env, opts) {
-  const { server } = createApp(env, { mockDelayMs: 10, ...opts });
+  const app = createApp(env, { mockDelayMs: 10, ...opts });
+  const { server } = app;
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  return { server, base };
+  return { ...app, server, base };
 }
 
 const post = (base, path, body, headers = {}) => fetch(base + path, {
@@ -19,6 +20,12 @@ const post = (base, path, body, headers = {}) => fetch(base + path, {
   headers: { 'Content-Type': 'application/json', 'X-Session-Id': SID, ...headers },
   body: JSON.stringify(body),
 });
+
+async function stop(server) {
+  const closed = new Promise((resolve) => server.close(resolve));
+  server.closeAllConnections();
+  await closed;
+}
 
 test('mock mode: status, try-on, cache, consent, end session', async () => {
   const { server, base } = await start({});
@@ -43,7 +50,7 @@ test('mock mode: status, try-on, cache, consent, end session', async () => {
     const bad = await post(base, '/api/tryon', { person: 'data:text/plain;base64,aGk=', garment: JPEG, consent: true });
     assert.equal(bad.status, 400);
   } finally {
-    server.close();
+    await stop(server);
   }
 });
 
@@ -56,7 +63,7 @@ test('static files are served and traversal is blocked', async () => {
     const trav = await fetch(base + '/..%2fserver%2fapp.js');
     assert.notEqual(trav.status, 200);
   } finally {
-    server.close();
+    await stop(server);
   }
 });
 
@@ -100,7 +107,7 @@ test('live mode talks to Clothsy with the right contract', async () => {
     assert.ok(payload.personImageId && payload.garmentImageId);
     assert.equal(calls.filter((c) => c.url.endsWith('/images')).length, 2);
   } finally {
-    server.close();
+    await stop(server);
   }
 });
 
@@ -118,7 +125,7 @@ test('CORS: an allowed origin can preflight and read replies, including errors',
     assert.equal(denied.status, 403);
     assert.equal(denied.headers.get('access-control-allow-origin'), origin);
   } finally {
-    server.close();
+    await stop(server);
   }
 });
 
@@ -129,7 +136,7 @@ test('CORS: other origins get no access, and it is off by default', async () => 
       const res = await fetch(base + '/api/status', { headers: { Origin: 'https://evil.example' } });
       assert.equal(res.headers.get('access-control-allow-origin'), null);
     } finally {
-      server.close();
+      await stop(server);
     }
   }
 });
@@ -160,6 +167,36 @@ test('rack: parallel try-ons upload her photo once, and ending the session forge
     await tryOn('dress');
     assert.equal(uploads, 6);
   } finally {
-    server.close();
+    await stop(server);
+  }
+});
+
+
+test('session usage expires with the photo cache, and side rendering is reported disabled', async () => {
+  let clock = 0;
+  const { server, base, usage } = await start(
+    { MAX_TRYONS_PER_SESSION: '1' },
+    { now: () => clock, sweepMs: 5 },
+  );
+  try {
+    const status = await (await fetch(base + '/api/status')).json();
+    assert.equal(status.capabilities.sideProfileRender, false);
+    assert.equal(status.capabilities.sideProfileVerification, true);
+
+    const body = (title) => ({ person: JPEG, garment: JPEG, consent: true, title });
+    const first = await post(base, '/api/tryon', body('one'));
+    assert.equal(first.status, 200);
+    const limited = await post(base, '/api/tryon', body('two'));
+    assert.equal(limited.status, 429);
+    assert.equal(usage.get(SID).count, 1);
+
+    clock = SESSION_TTL_MS + 1;
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(usage.has(SID), false);
+    const afterExpiry = await post(base, '/api/tryon', body('three'));
+    assert.equal(afterExpiry.status, 200);
+    assert.equal(usage.get(SID).count, 1);
+  } finally {
+    await stop(server);
   }
 });
