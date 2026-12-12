@@ -18,8 +18,25 @@
 
   <main class="wrap">
     <section class="hero">
+      <div class="hero-text">
       <h1>See it on your body, not an AI's idea of it.</h1>
       <p class="lede">Try maternity clothes on your own photo. We measure your shape before and after, and we never show a preview that slimmed you or flattened your bump. Then we tell you which size will still fit at 36 weeks.</p>
+      <div id="sample-offer" class="actions" hidden>
+        <button id="sample-go" class="btn" type="button">See a sample rack</button>
+        <span class="hint">No photo needed and no credits used.</span>
+      </div>
+      </div>
+      <figure class="hero-fig">
+        <svg viewBox="0 0 300 270" role="img" aria-label="Two outlines of the same pregnant body. The AI's outline is narrower at the bump.">
+          <path class="hers" d="M96 8 C92 34 98 52 97 70 C92 92 62 112 58 148 C55 184 74 206 76 226 C77 242 74 254 72 264 M204 8 C208 34 202 52 203 70 C208 92 238 112 242 148 C245 184 226 206 224 226 C223 242 226 254 228 264"/>
+          <path class="ais" d="M96 8 C92 34 99 52 98 70 C95 92 75 112 72 148 C70 184 80 206 79 226 C78 242 74 254 72 264 M204 8 C208 34 201 52 202 70 C205 92 225 112 228 148 C230 184 220 206 221 226 C222 242 226 254 228 264"/>
+          <path class="gap" d="M58 148 H72 M228 148 H242"/>
+          <path class="ends" d="M58 136 V160 M72 136 V160 M228 136 V160 M242 136 V160"/>
+          <text x="150" y="146" text-anchor="middle">15% narrower</text>
+          <text class="sub" x="150" y="164" text-anchor="middle">so we hide it</text>
+        </svg>
+        <figcaption><span class="key-line hers"></span>you <span class="key-line ais"></span>what some AI try-ons draw</figcaption>
+      </figure>
     </section>
 
     <!-- 1. Consent -->
@@ -35,6 +52,10 @@
     </section>
 
     <div id="app" hidden>
+      <div id="sample-banner" class="banner" hidden>
+        <span id="sample-note"></span>
+        <button id="sample-exit" class="btn ghost" type="button">Use my own photo</button>
+      </div>
       <!-- 2. Photo + garment -->
       <section class="card" id="step-inputs">
         <h2><span class="num">2</span> Your photo and your rack</h2>
@@ -59,6 +80,9 @@
             </label>
             <p id="garment-error" class="status" role="alert" hidden></p>
             <ul id="rack-list" class="rack-list"></ul>
+            <label id="currency-wrap" class="inline-field" hidden>Prices are in
+              <select id="currency"></select>
+            </label>
           </div>
         </div>
         <div class="actions">
@@ -83,6 +107,8 @@
             </select>
           </label>
           <p class="hint">In mock mode the "try-on" returns your own photo. Turn on slimming to see the retry and hide steps. <a href="calibrate.html">Calibrate thresholds</a></p>
+          <button id="sample-save" class="btn ghost" type="button" disabled>Save this run as the sample</button>
+          <p class="hint">Saves the photos and results in one file. Only use photos you have permission to publish.</p>
         </details>
       </section>
 
@@ -95,13 +121,31 @@
         </div>
         <div id="verdict" class="verdict" hidden></div>
         <p id="rack-summary" class="timing" aria-live="polite"></p>
+        <div id="rack-tools" class="rack-tools" hidden>
+          <label class="inline-field">After shape, rank by
+            <select id="priority"></select>
+          </label>
+          <p id="rack-why" class="rack-why" aria-live="polite"></p>
+        </div>
         <ol id="rack-results" class="rack-results"></ol>
-        <div id="figures" class="figures"></div>
+        <div id="budget" class="budget" hidden>
+          <h3>Plan a budget</h3>
+          <div class="budget-fields">
+            <label class="field">Most you want to spend
+              <input id="budget-max" type="number" min="0" step="any" inputmode="decimal" placeholder="e.g. 100">
+            </label>
+            <label class="field">Pieces you need
+              <select id="budget-pieces"><option value="1">1</option><option value="2" selected>Up to 2</option><option value="3">Up to 3</option><option value="4">Up to 4</option></select>
+            </label>
+          </div>
+          <div id="budget-result" aria-live="polite"></div>
+        </div>
+        <div id="viewer"></div>
         <ul id="shape-checks" class="checks"></ul>
         <p id="shape-notes" class="hint"></p>
         <p id="timing" class="timing"></p>
         <ol id="attempt-log" class="log"></ol>
-        <p class="hint key"><span class="k k-s"></span> shoulders <span class="k k-b"></span> bump <span class="k k-h"></span> hips: the lines we measured on each image. We compare ratios, so photo size and distance don't matter.</p>
+        <p id="lines-key" class="hint key"><span class="k k-s"></span> shoulders <span class="k k-b"></span> bump <span class="k k-h"></span> hips: the lines we measured on each image. We compare ratios, so photo size and distance don't matter.</p>
       </section>
 
       <!-- 4. Size planner -->
@@ -143,19 +187,36 @@
               <option value="high">Very stretchy (rib, elastane)</option>
             </select>
           </label>
-          <label class="field">Plan through week
-            <select name="targetWeek">
-              <option>30</option><option>34</option><option selected>36</option><option>40</option>
-            </select>
-          </label>
+          <div id="tape" class="tape empty">
+            <label class="tape-head" for="target-week">Slide to the week it should still fit: <output id="target-out">week 36</output></label>
+            <div class="tape-strip">
+              <div class="ticks" aria-hidden="true"></div>
+              <input id="target-week" name="targetWeek" type="range" min="20" max="40" value="36">
+            </div>
+            <div class="tape-rows"></div>
+            <ul class="legend tape-legend">
+              <li><span class="swatch fits"></span>fits</li>
+              <li><span class="swatch loose"></span>roomy</li>
+              <li><span class="swatch maybe"></span>tight if you grow faster than average</li>
+              <li><span class="swatch tight"></span>too tight</li>
+            </ul>
+            <p class="hint tape-empty">Add your measurements to see each size week by week.</p>
+          </div>
         </form>
         <div id="size-result" class="size-result" aria-live="polite"></div>
         <p class="hint" id="chart-note"></p>
       </section>
 
-      <!-- 5. Limits -->
+      <!-- 5. Report -->
+      <section class="card" id="step-report" hidden>
+        <h2><span class="num">5</span> Your shopping report</h2>
+        <div id="report"></div>
+        <button id="report-print" class="btn ghost" type="button">Print or save as PDF</button>
+      </section>
+
+      <!-- 6. Limits -->
       <section class="card" id="step-limits">
-        <h2><span class="num">5</span> What the picture can't show you</h2>
+        <h2><span class="num">6</span> What the picture can't show you</h2>
         <ul id="limits" class="limits"></ul>
       </section>
     </div>
@@ -165,6 +226,11 @@
     <button id="end-session" class="btn ghost">End session and delete my photos</button>
     <p class="hint">BumpTrue is a hackathon prototype built on the Clothsy AI try-on API. A preview is an AI image, not a fit guarantee. The size planner gives estimates, not medical advice.</p>
   </footer>
+
+  <dialog id="compare" aria-labelledby="compare-title">
+    <div class="dialog-head"><h2 id="compare-title"></h2><button id="compare-close" class="btn ghost" type="button">Close</button></div>
+    <div id="compare-body"></div>
+  </dialog>
 
   <script src="config.js"></script>
   <script type="module" src="js/app.js"></script>
