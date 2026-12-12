@@ -68,12 +68,27 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
   // In-memory only. Entries are scoped to a browser session and expire after 30 min,
   // or immediately when the shopper presses "End session".
   const cache = new Map(); // key -> { sessionId, payload, at }
+  const uploads = new Map(); // session + image hash -> { sessionId, id: Promise<image id>, at }
   const usage = new Map(); // sessionId -> count of try-ons started
   const sweep = setInterval(() => {
     const now = Date.now();
-    for (const [k, v] of cache) if (now - v.at > CACHE_TTL_MS) cache.delete(k);
+    for (const map of [cache, uploads]) {
+      for (const [k, v] of map) if (now - v.at > CACHE_TTL_MS) map.delete(k);
+    }
   }, 60_000);
   sweep.unref();
+
+  // Upload each image once per session and share the id, also between try-ons running in parallel.
+  // Clothsy ids last 24 hours, far longer than CACHE_TTL_MS.
+  function uploadOnce(sessionId, image) {
+    const key = `${sessionId}:${crypto.createHash('sha256').update(image.bytes).digest('hex')}`;
+    const hit = uploads.get(key);
+    if (hit) return hit.id;
+    const id = clothsy.upload(image.bytes, image.type);
+    uploads.set(key, { sessionId, id, at: Date.now() });
+    id.catch(() => uploads.delete(key)); // a failed upload must not be reused
+    return id;
+  }
 
   let creditsCache = { at: 0, value: null };
   async function credits() {
@@ -115,7 +130,10 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
 
     let result;
     if (mode === 'live') {
-      result = await clothsy.tryOn({ person, garment, title, idempotencyKey });
+      result = await clothsy.tryOn({
+        person, garment, title, idempotencyKey,
+        uploadImage: (image) => uploadOnce(sessionId, image),
+      });
       creditsCache.at = 0;
     } else {
       // Mock: returns her own photo after a short wait, so the whole flow runs without a key.
@@ -124,7 +142,7 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
       result = {
         image: person,
         tryonId: `mock_${hash.slice(0, 12)}`,
-        timing: { uploadMs: 0, renderMs: performance.now() - t0, downloadMs: 0, totalMs: performance.now() - t0 },
+        timing: { uploadMs: 0, queueMs: 0, renderMs: performance.now() - t0, downloadMs: 0, totalMs: performance.now() - t0 },
       };
     }
     const payload = {
@@ -134,7 +152,8 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
       timing: Object.fromEntries(Object.entries(result.timing).map(([k, v]) => [k, Math.round(v)])),
       attempt,
     };
-    cache.set(idempotencyKey, { sessionId, payload, at: Date.now() });
+    // Skip the cache if she ended the session while this was rendering.
+    if (usage.has(sessionId)) cache.set(idempotencyKey, { sessionId, payload, at: Date.now() });
     console.log(`[tryon] ${mode} attempt=${attempt} total=${payload.timing.totalMs}ms render=${payload.timing.renderMs}ms`);
     send(res, 200, { ...payload, cached: false });
   }
@@ -156,6 +175,7 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
     if (!sessionId) return send(res, 400, { error: 'Missing session id.' });
     let removed = 0;
     for (const [k, v] of cache) if (v.sessionId === sessionId) { cache.delete(k); removed++; }
+    for (const [k, v] of uploads) if (v.sessionId === sessionId) uploads.delete(k);
     usage.delete(sessionId);
     send(res, 200, { removed });
   }

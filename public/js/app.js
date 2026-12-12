@@ -5,6 +5,7 @@ import {
 import { photoChecks } from './core/photo.js';
 import { compareShape, chooseLegRef } from './core/shape.js';
 import { planSizes } from './core/sizes.js';
+import { rankRack, MAX_RACK } from './core/rack.js';
 import { slimWarp } from './sim.js';
 
 const $ = (s) => document.querySelector(s);
@@ -25,7 +26,8 @@ const state = {
   sessionId: newSessionId(),
   status: null,
   person: null, // { canvas, analysis }
-  garment: null, // { dataUrl }
+  rack: [], // [{ id, dataUrl, title, type, stretch }]
+  results: null, // rack results, kept so the ranking updates when her measurements change
   chart: null,
   busy: false,
 };
@@ -133,33 +135,75 @@ function showPreview(canvas, withLines) {
   $('#person-drop-text').hidden = true;
 }
 
-async function onGarmentFile(file) {
-  try {
-    const canvas = await fileToCanvas(file);
-    state.garment = { dataUrl: canvasToDataUrl(canvas) };
-    const img = $('#garment-preview');
-    img.src = state.garment.dataUrl;
-    img.hidden = false;
-    $('#garment-drop-text').hidden = true;
-    if (!$('#garment-title').value) $('#garment-title').value = file.name.replace(/\.[a-z]+$/i, '').replace(/[-_]+/g, ' ').slice(0, 120);
-  } catch (err) {
-    state.garment = null;
-    alert(err.message || 'Could not read that image.');
+// Short labels: these selects are narrow.
+const STRETCH_LABEL = { none: 'Little stretch', some: 'Some stretch', high: 'Very stretchy' };
+const TYPE_LABEL = { dress: 'Dress', top: 'Top', overBump: 'Over-bump bottoms', underBump: 'Under-bump bottoms' };
+
+async function onGarmentFiles(files) {
+  const room = MAX_RACK - state.rack.length;
+  const problems = files.length > room ? [`A rack holds ${MAX_RACK} pieces, so we left out the last ${files.length - room}.`] : [];
+  for (const file of files.slice(0, room)) {
+    try {
+      const canvas = await fileToCanvas(file);
+      state.rack.push({
+        dataUrl: canvasToDataUrl(canvas),
+        title: file.name.replace(/\.[a-z]+$/i, '').replace(/[-_]+/g, ' ').slice(0, 120),
+        type: 'dress',
+        stretch: 'some',
+      });
+    } catch (err) {
+      problems.push(`${file.name}: ${err.message || 'could not read that image.'}`);
+    }
   }
-  updateTryButton();
+  $('#garment-error').textContent = problems.join(' ');
+  $('#garment-error').hidden = !problems.length;
+  renderRackList();
 }
 
+function renderRackList() {
+  const select = (label, options, value, onChange) => {
+    const s = el('select', { 'aria-label': label }, ...Object.entries(options).map(([v, t]) => el('option', { value: v }, t)));
+    s.value = value;
+    s.addEventListener('change', () => { onChange(s.value); renderPlan(); });
+    return s;
+  };
+  $('#rack-list').replaceChildren(...state.rack.map((g) => {
+    const name = el('input', { type: 'text', maxlength: '120', 'aria-label': 'Garment name', placeholder: 'Garment name' });
+    name.value = g.title;
+    name.addEventListener('input', () => { g.title = name.value; renderPlan(); });
+    const remove = el('button', { type: 'button', class: 'rack-remove', 'aria-label': `Remove ${garmentName(g)}` }, 'Remove');
+    remove.addEventListener('click', () => {
+      state.rack = state.rack.filter((x) => x !== g);
+      renderRackList();
+    });
+    return el('li', { class: 'rack-item' },
+      el('img', { src: g.dataUrl, alt: '' }),
+      el('div', { class: 'fields' }, el('div', { class: 'name-row' }, name, remove),
+        select('Garment type', TYPE_LABEL, g.type, (v) => { g.type = v; }),
+        select('Fabric', STRETCH_LABEL, g.stretch, (v) => { g.stretch = v; })));
+  }));
+  $('#garment-file').closest('.drop').hidden = state.rack.length >= MAX_RACK;
+  $('#garment-drop-text').textContent = state.rack.length ? 'Add another piece' : 'Choose product photos';
+  updateTryButton();
+  renderPlan();
+}
+
+const garmentName = (g) => g.title.trim() || 'Maternity garment';
+
 function updateTryButton() {
-  const ready = state.status && state.person && state.garment && !state.busy;
+  const n = state.rack.length;
+  const ready = state.status && state.person && n && !state.busy;
   $('#tryon-go').disabled = !ready;
+  $('#tryon-go').textContent = n > 1 ? `Try on all ${n}` : 'Try it on';
   $('#tryon-hint').textContent = state.busy ? 'Working…'
     : !state.person ? 'Add a photo that passes the check.'
-      : !state.garment ? 'Add a garment photo.'
-        : !state.status ? 'Connecting to the try-on server…' : 'Uses one try-on credit. If the shape check fails we try once more.';
+      : !n ? 'Add a garment photo.'
+        : !state.status ? 'Connecting to the try-on server…'
+          : n > 1 ? `Uses ${n} try-on credits, one per piece.` : 'Uses one try-on credit. If the shape check fails we try once more.';
 }
 
 // ---------- Try-on + shape check ----------
-async function callTryOn(personCanvas, attempt) {
+async function callTryOn(personCanvas, garment, attempt) {
   const res = await fetch(api('tryon'), {
     method: 'POST',
     headers: {
@@ -169,8 +213,8 @@ async function callTryOn(personCanvas, attempt) {
     },
     body: JSON.stringify({
       person: canvasToDataUrl(personCanvas),
-      garment: state.garment.dataUrl,
-      title: $('#garment-title').value.trim() || 'Maternity garment',
+      garment: garment.dataUrl,
+      title: garmentName(garment),
       consent: true,
       attempt,
     }),
@@ -180,10 +224,10 @@ async function callTryOn(personCanvas, attempt) {
   return body;
 }
 
-function simFor(attempt) {
+function simFor(attempt, index) {
   if ($('#dev-panel').hidden) return null;
   const mode = $('#sim-mode').value;
-  if (mode === 'all' || (mode === 'first' && attempt === 1)) return Number($('#sim-strength').value);
+  if (mode === 'all' || (attempt === 1 && (mode === 'first' || (mode === 'alternate' && index % 2 === 1)))) return Number($('#sim-strength').value);
   return null;
 }
 
@@ -202,6 +246,28 @@ async function shapeCheck(base, resultCanvas) {
   }
 }
 
+// One Clothsy call plus the shape check on what came back.
+async function tryOnce(base, garment, attempt, { index = 0, onChecking }) {
+  const res = await callTryOn(base.canvas, garment, attempt);
+  onChecking();
+  let resultCanvas = await loadCanvas(res.image);
+  const t0 = performance.now();
+  const sim = simFor(attempt, index);
+  if (sim) {
+    const pre = await analyze(resultCanvas);
+    if (pre.poses.length) resultCanvas = slimWarp(resultCanvas, pre.poses[0], sim);
+  }
+  const check = await shapeCheck(base, resultCanvas);
+  return { attempt, res, base, resultCanvas, shapeMs: performance.now() - t0, sim, ...check };
+}
+
+// A tighter crop for the second attempt. Falls back to the same photo if the crop can't be read.
+async function croppedBase(base) {
+  const cropped = cropToBody(base.canvas, base.analysis.poses[0]);
+  const analysis = await analyze(cropped);
+  return analysis.raw.length === 1 && analysis.masks.length ? { canvas: cropped, analysis } : base;
+}
+
 let timerHandle = null;
 function startProgress(text) {
   $('#progress').hidden = false;
@@ -212,52 +278,158 @@ function startProgress(text) {
 }
 function stopProgress() { clearInterval(timerHandle); $('#progress').hidden = true; }
 
+function clearResults() {
+  $('#step-result').hidden = false;
+  for (const id of ['#verdict', '#figures', '#shape-checks', '#attempt-log', '#rack-results']) $(id).replaceChildren();
+  $('#verdict').hidden = true;
+  for (const id of ['#shape-notes', '#timing', '#rack-summary']) $(id).textContent = '';
+  state.results = null;
+  $('#step-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 async function runTryOn() {
+  if (state.busy) return;
   state.busy = true;
   updateTryButton();
-  $('#step-result').hidden = false;
-  for (const id of ['#verdict', '#figures', '#shape-checks', '#attempt-log']) $(id).replaceChildren();
-  $('#verdict').hidden = true;
-  $('#shape-notes').textContent = '';
-  $('#timing').textContent = '';
-  $('#step-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  clearResults();
+  try {
+    if (state.rack.length > 1) await runRack([...state.rack], state.person);
+    else await runSingle(state.rack[0], state.person);
+  } finally {
+    stopProgress();
+    state.busy = false;
+    updateTryButton();
+    renderRack(); // retry buttons become clickable
+    loadStatus();
+  }
+}
 
-  let base = state.person;
+async function runSingle(garment, base) {
   const attempts = [];
   try {
     for (let attempt = 1; attempt <= 2; attempt++) {
       startProgress(attempt === 1 ? 'Making your try-on with Clothsy…' : 'Shape changed. Trying once more with a tighter crop…');
-      const res = await callTryOn(base.canvas, attempt);
-      $('#progress-text').textContent = 'Checking your shape was kept…';
-      let resultCanvas = await loadCanvas(res.image);
-      const t0 = performance.now();
-      const sim = simFor(attempt);
-      if (sim) {
-        const pre = await analyze(resultCanvas);
-        if (pre.poses.length) resultCanvas = slimWarp(resultCanvas, pre.poses[0], sim);
-      }
-      const check = await shapeCheck(base, resultCanvas);
-      const shapeMs = performance.now() - t0;
-      attempts.push({ attempt, res, base, resultCanvas, shapeMs, sim, ...check });
+      const run = await tryOnce(base, garment, attempt, { onChecking: () => { $('#progress-text').textContent = 'Checking your shape was kept…'; } });
+      attempts.push(run);
       renderAttemptLog(attempts);
-      if (check.cmp.verdict !== 'fail') break;
-      if (attempt === 1) {
-        const cropped = cropToBody(base.canvas, base.analysis.poses[0]);
-        const ca = await analyze(cropped);
-        if (ca.raw.length === 1 && ca.masks.length) base = { canvas: cropped, analysis: ca };
-      }
+      if (run.cmp.verdict !== 'fail') break;
+      if (attempt === 1) base = await croppedBase(base);
     }
     stopProgress();
-    renderResult(attempts);
+    renderResult(attempts, garment);
   } catch (err) {
-    stopProgress();
     showVerdict('error', 'The try-on did not finish', err.message);
     renderAttemptLog(attempts);
+  }
+}
+
+// ---------- Rack: several garments at once ----------
+// No automatic retry here, so the cost is always one credit per piece. She can retry a hidden one.
+async function runRack(garments, base) {
+  const t0 = performance.now();
+  state.results = { base, items: garments.map((garment, index) => ({ garment, index, status: 'rendering' })) };
+  startProgress(`Trying on ${garments.length} pieces at once…`);
+  renderRack();
+  await Promise.all(state.results.items.map((item) => runRackItem(item, base, 1)));
+  renderRackSummary(state.results.items, performance.now() - t0);
+}
+
+async function runRackItem(item, base, attempt) {
+  item.status = 'rendering';
+  renderRack();
+  try {
+    item.run = await tryOnce(base, item.garment, attempt, {
+      index: item.index,
+      onChecking: () => { item.status = 'checking'; renderRack(); },
+    });
+    item.error = null;
+  } catch (err) {
+    item.run = null;
+    item.error = err.message;
+  }
+  item.status = 'done';
+  renderRack();
+}
+
+async function retryRackItem(item) {
+  if (state.busy) return;
+  state.busy = true;
+  updateTryButton();
+  const { base } = state.results;
+  try {
+    // After an error, repeat the same request: same idempotency key, so it is never charged twice.
+    const reshaped = item.run?.cmp.verdict === 'fail';
+    if (reshaped) item.retried = true;
+    const attempt = item.retried ? 2 : 1;
+    await runRackItem(item, attempt === 2 ? await croppedBase(base) : base, attempt);
   } finally {
     state.busy = false;
     updateTryButton();
+    renderRack();
     loadStatus();
   }
+}
+
+function renderRack() {
+  if (!state.results) return;
+  const { items } = state.results;
+  const waiting = items.filter((i) => i.status !== 'done');
+  const ranked = rankRack(items.filter((i) => i.status === 'done').map((item) => ({
+    item,
+    verdict: item.error ? 'error' : item.run.cmp.verdict,
+    checks: item.run?.cmp.checks,
+    plan: state.chart && planFor(item.garment),
+  })));
+  const final = !waiting.length; // places mean nothing until every piece is back
+  $('#rack-results').replaceChildren(
+    ...ranked.map((r) => rackCard(r, final)),
+    ...waiting.map((item) => el('li', { class: 'rack-card' },
+      el('div', { class: 'wait' }, el('div', { class: 'spinner', 'aria-hidden': 'true' }),
+        item.status === 'checking' ? 'Checking your shape was kept…' : 'Making the try-on…'),
+      el('div', { class: 'head' }, garmentName(item.garment)))),
+  );
+}
+
+function rackCard({ item, verdict, checks, fit, rank, best }, final) {
+  const { run, garment } = item;
+  const worst = checks?.find((c) => c.status === verdict);
+  const shapeText = {
+    pass: 'Shape kept',
+    warn: worst?.message,
+    fail: worst?.message || run?.cmp.notes[0],
+    error: item.error,
+  }[verdict];
+  const hidden = verdict === 'fail' || verdict === 'error';
+  const card = el('li', { class: `rack-card${final && best ? ' best' : ''}` },
+    hidden
+      ? el('div', { class: 'wait' }, verdict === 'fail' ? 'Preview hidden because it changed your shape.' : 'The try-on did not finish.')
+      : drawWithLines(run.resultCanvas, run.after, run.analysis.masks[0].width),
+    el('div', { class: 'head' }, el('span', {}, final ? `${rank}. ${garmentName(garment)}` : garmentName(garment)),
+      final && best ? el('span', { class: 'best-tag' }, 'Best pick') : ''),
+    el('p', { class: `shape ${verdict}` }, shapeText),
+    el('p', {}, fit.text));
+  if (run) {
+    card.append(el('p', { class: 'timing' }, run.res.cached ? 'Cached, no credit used' : `Ready in ${sec(run.res.timing.totalMs)}`));
+  }
+  if (verdict === 'error' || (verdict === 'fail' && !item.retried)) {
+    const btn = el('button', { class: 'btn ghost', type: 'button' }, verdict === 'fail' ? 'Try once more (1 credit)' : 'Try again');
+    btn.disabled = state.busy;
+    btn.addEventListener('click', () => retryRackItem(item));
+    card.append(btn);
+  }
+  return card;
+}
+
+function renderRackSummary(items, wallMs) {
+  const fresh = items.filter((i) => i.run && !i.run.res.cached);
+  // Waiting for our own rate limiter is not render time, so it doesn't count as time saved.
+  const oneByOne = fresh.reduce((sum, { run: { res: { timing: t } } }) => sum + t.totalMs - t.queueMs, 0);
+  let text = `Finished in ${sec(wallMs)}.`;
+  if (fresh.length === items.length && oneByOne > wallMs) {
+    text = `${items.length} pieces in ${sec(wallMs)}, shape checks included. One after another, the same try-ons add up to ${sec(oneByOne)}.`;
+  }
+  text += fresh[0]?.run.res.mode === 'mock' ? ' Mock mode: not real render times.' : ' Your photo was uploaded to Clothsy once and reused for every piece.';
+  $('#rack-summary').textContent = text;
 }
 
 function showVerdict(kind, title, text) {
@@ -278,7 +450,7 @@ function renderAttemptLog(attempts) {
   }));
 }
 
-function renderResult(attempts) {
+function renderResult(attempts, garment) {
   const last = attempts[attempts.length - 1];
   const { cmp } = last;
   const maskW = (an) => an.masks[0]?.width || an.width;
@@ -305,7 +477,7 @@ function renderResult(attempts) {
     figs.push(el('figure', {}, box, el('figcaption', {}, 'Try-on result (hidden)')));
   } else {
     const theirs = drawWithLines(last.resultCanvas, last.after, maskW(last.analysis));
-    figs.push(el('figure', {}, theirs, el('figcaption', {}, `Try-on: ${$('#garment-title').value || 'garment'}`)));
+    figs.push(el('figure', {}, theirs, el('figcaption', {}, `Try-on: ${garmentName(garment)}`)));
   }
   $('#figures').replaceChildren(...figs);
   if (state.dev) window.__bt = { attempts };
@@ -329,11 +501,9 @@ function readForm() {
   return Object.fromEntries(new FormData($('#size-form')).entries());
 }
 
-function renderPlan() {
-  if (!state.chart) return;
-  const input = readForm();
-  const plan = planSizes(input, state.chart);
-  const box = $('#size-result');
+const planFor = (g) => planSizes({ ...readForm(), garment: g.type, stretch: g.stretch }, state.chart);
+
+function planDetail(plan) {
   const tile = (lbl, val) => el('div', { class: 'tile' }, el('div', { class: 'lbl' }, lbl), el('div', { class: 'big' }, val || '—'));
   const kids = [];
   if (plan.now || plan.later) {
@@ -343,8 +513,21 @@ function renderPlan() {
   }
   kids.push(el('p', { class: 'headline' }, plan.headline));
   if (plan.details.length) kids.push(el('ul', {}, ...plan.details.map((d) => el('li', {}, d))));
-  box.replaceChildren(...kids);
-  renderLimits(input);
+  return kids;
+}
+
+// With pieces on the rack, each one brings its own type and fabric, so the form stops asking.
+function renderPlan() {
+  if (!state.chart) return;
+  const { rack } = state;
+  document.querySelectorAll('[data-single]').forEach((f) => { f.hidden = rack.length > 0; });
+  const input = readForm();
+  $('#size-result').replaceChildren(...(rack.length > 1
+    ? rack.map((g) => el('div', { class: 'plan-row' }, el('b', {}, garmentName(g)), planFor(g).headline))
+    : planDetail(rack.length ? planFor(rack[0]) : planSizes(input, state.chart))));
+  const leastStretch = ['none', 'some', 'high'].find((v) => rack.some((g) => g.stretch === v));
+  renderLimits({ stretch: leastStretch || input.stretch });
+  renderRack();
 }
 
 function renderLimits(input) {
@@ -384,8 +567,12 @@ wireConsent();
 loadStatus();
 loadChart();
 $('#person-file').addEventListener('change', (e) => e.target.files[0] && onPersonFile(e.target.files[0]));
-$('#garment-file').addEventListener('change', (e) => e.target.files[0] && onGarmentFile(e.target.files[0]));
-$('#tryon-go').addEventListener('click', () => { if (!state.busy) runTryOn(); });
+$('#garment-file').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = ''; // so a removed photo can be added again
+  if (files.length) onGarmentFiles(files);
+});
+$('#tryon-go').addEventListener('click', runTryOn);
 $('#size-form').addEventListener('input', renderPlan);
 $('#end-session').addEventListener('click', endSession);
 window.addEventListener('pagehide', () => {
