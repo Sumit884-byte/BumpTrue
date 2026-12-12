@@ -1,4 +1,6 @@
 // Trimester size planner: pure functions. Nothing here leaves the browser.
+import { effectiveStretch } from './fabric.js';
+import { buildGrowthModel, projectPersonal, describeGrowthModel } from './personalization.js';
 
 // Which measurements matter for each garment type.
 export const GARMENT_TYPES = {
@@ -58,7 +60,12 @@ export function sizeFromPrePregnancy(pre, chart) {
  */
 export function planSizes(input, chart) {
   const garment = GARMENT_TYPES[input.garment] || GARMENT_TYPES.dress;
-  const stretch = chart.stretchAllowance[input.stretch] ?? 0;
+  const stretchInfo = effectiveStretch(input.profile, input.stretch, chart);
+  const stretch = stretchInfo.cm;
+  const growthMode = ['typical', 'high', 'personal'].includes(input.growthRate) ? input.growthRate : 'high';
+  const growthModel = input.growthModel || buildGrowthModel(input.history, chart, growthMode);
+  const growth = growthMode === 'personal' ? growthModel.growth : chart.growth;
+  const rate = growthMode === 'personal' ? 'personal' : growthMode;
   const week = Math.min(42, Math.max(4, Number(input.week) || 20));
   const targetWeek = Math.max(week, Number(input.targetWeek) || 36);
   const now = {
@@ -78,9 +85,8 @@ export function planSizes(input, chart) {
     };
   }
 
-  const growth = chart.growth;
   const later = {};
-  for (const m of Object.keys(now)) later[m] = project(now[m], m, week, targetWeek, growth, 'high');
+  for (const m of Object.keys(now)) later[m] = project(now[m], m, week, targetWeek, growth, rate);
 
   const fitNow = sizeFor(now, garment.uses, chart, stretch);
   const fitLater = sizeFor(later, garment.uses, chart, stretch);
@@ -90,7 +96,7 @@ export function planSizes(input, chart) {
   if (fitNow?.size && fitLater?.size !== fitNow.size) {
     for (let w = week + 1; w <= targetWeek; w++) {
       const proj = {};
-      for (const m of Object.keys(now)) proj[m] = project(now[m], m, week, w, growth, 'high');
+      for (const m of Object.keys(now)) proj[m] = project(now[m], m, week, w, growth, rate);
       const f = sizeFor(proj, garment.uses, chart, stretch);
       if (f?.size !== fitNow.size) { outgrowWeek = w; break; }
     }
@@ -111,8 +117,28 @@ export function planSizes(input, chart) {
   if (pre && fitNow?.size && Math.abs(chart.sizes.indexOf(pre) - chart.sizes.indexOf(fitNow.size)) >= 2) {
     details.push(`Your measurements point to ${fitNow.size.label}, two or more sizes from your pre-pregnancy ${pre.label}. Double-check the tape measure.`);
   }
-  if (stretch) details.push(`Counted ${stretch} cm of give for ${input.stretch === 'high' ? 'very stretchy' : 'stretchy'} fabric.`);
-  details.push(`Projection assumes faster-than-average growth, to be safe. Real growth varies a lot.`);
+  if (stretch) details.push(`Counted ${stretch} cm of give for ${input.stretch === 'high' ? 'very stretchy' : 'stretchy'} fabric (${stretchInfo.source}).`);
+  details.push(describeGrowthModel(growthModel));
+
+  const projectionWeeks = Array.isArray(input.projectionWeeks) ? input.projectionWeeks : [30, 34, 36, 40];
+  const projections = {};
+  for (const w of projectionWeeks) {
+    const projected = {};
+    for (const m of Object.keys(now)) projected[m] = project(now[m], m, week, w, growth, rate);
+    projections[w] = { size: sizeFor(projected, garment.uses, chart, stretch)?.size || null, measurements: projected };
+  }
+  const lowMeasurements = {};
+  const highMeasurements = {};
+  for (const m of Object.keys(now)) {
+    const range = projectPersonal(now[m], m, week, targetWeek, growthModel);
+    if (range) { lowMeasurements[m] = range.low; highMeasurements[m] = range.high; }
+  }
+  const projectionRange = Object.keys(lowMeasurements).length ? {
+    low: sizeFor(lowMeasurements, garment.uses, chart, stretch)?.size || null,
+    high: sizeFor(highMeasurements, garment.uses, chart, stretch)?.size || null,
+    lowMeasurements,
+    highMeasurements,
+  } : null;
 
   return {
     mode: 'measured',
@@ -122,6 +148,10 @@ export function planSizes(input, chart) {
     week,
     targetWeek,
     projected: later,
+    projections,
+    projectionRange,
+    growth: { mode: growthMode, source: growthModel.source, model: growthModel },
+    stretchSource: stretchInfo.source,
     headline,
     details,
   };

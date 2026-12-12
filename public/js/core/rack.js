@@ -2,7 +2,9 @@
 
 export const MAX_RACK = 4;
 
-const SHAPE_ORDER = { pass: 0, warn: 1, fail: 2, error: 3 };
+const SHAPE_ORDER = { pass: 0, warn: 1, unverifiable: 2, fail: 3, error: 4 };
+const FIDELITY_ORDER = { pass: 0, warn: 1, unverifiable: 2, fail: 3 };
+const fidelityRank = (item) => (item.fidelity ? (FIDELITY_ORDER[item.fidelity.verdict] ?? 2) : 0);
 
 // How long one purchase lasts, from a size plan (see sizes.js).
 export function fitOutlook(plan) {
@@ -44,6 +46,7 @@ export function rankRack(items, priority = 'lasts') {
   const ranked = items.map((item) => ({ ...item, fit: fitOutlook(item.plan) }));
   const noSize = (x) => (x.fit.level === 'none' ? 1 : 0);
   ranked.sort((a, b) => SHAPE_ORDER[a.verdict] - SHAPE_ORDER[b.verdict]
+    || fidelityRank(a) - fidelityRank(b)
     || noSize(a) - noSize(b)
     || (priority === 'perWear' ? cheaper(a.perWear, b.perWear) : 0)
     || (priority === 'price' ? cheaper(a.price, b.price) : 0)
@@ -51,7 +54,8 @@ export function rankRack(items, priority = 'lasts') {
     || bigger(a.plan?.outgrowWeek ?? 0, b.plan?.outgrowWeek ?? 0)
     || worstNarrowing(a.checks) - worstNarrowing(b.checks));
   return ranked.map((item, i) => ({
-    ...item, rank: i + 1, best: i === 0 && item.verdict === 'pass' && !noSize(item) && items.length > 1,
+    ...item, rank: i + 1,
+    best: i === 0 && item.verdict === 'pass' && item.fidelity?.verdict !== 'fail' && !noSize(item) && items.length > 1,
   }));
 }
 
@@ -64,6 +68,9 @@ export function explainBest(ranked, priority = 'lasts') {
   const beats = (key) => top[key] != null && rivals.every((r) => r[key] == null || top[key] < r[key]);
   if (priority === 'perWear' && beats('perWear')) return 'It kept your shape and costs the least per wear.';
   if (priority === 'price' && beats('price')) return 'It kept your shape and has the lowest price.';
+  if (top.fidelity?.verdict === 'pass' && rivals.some((r) => r.fidelity && r.fidelity.verdict !== 'pass')) {
+    return 'It kept your shape, and its colours and details match the product photo best.';
+  }
   if (rivals.every((r) => top.fit.score > r.fit.score)) return 'It kept your shape, and its size lasts the longest.';
   return 'It kept your shape. The other pieces that did are close behind, so style can decide.';
 }

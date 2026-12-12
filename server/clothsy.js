@@ -32,6 +32,16 @@ const FRIENDLY = {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function fetchWithTimeout(fetchImpl, url, options, timeout) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    return await fetchImpl(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function createClothsy({ apiKey, base, pollMs = 2500, timeoutMs = 150_000, fetchImpl = fetch }) {
   const root = base.replace(/\/$/, '');
   const takeStartSlot = createLimiter({ max: STARTS_PER_MINUTE, windowMs: 60_000 });
@@ -39,14 +49,13 @@ export function createClothsy({ apiKey, base, pollMs = 2500, timeoutMs = 150_000
   async function call(method, path, { body, headers = {}, timeout = 30_000 } = {}) {
     for (let attempt = 0; ; attempt++) {
       let res;
-      try {
-        res = await fetchImpl(`${root}${path}`, {
-          method,
-          headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json', ...headers },
-          body: typeof body === 'function' ? body() : body,
-          signal: AbortSignal.timeout(timeout),
-        });
-      } catch (err) {
+        try {
+          res = await fetchWithTimeout(fetchImpl, `${root}${path}`, {
+            method,
+            headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json', ...headers },
+            body: typeof body === 'function' ? body() : body,
+          }, timeout);
+        } catch (err) {
         if (attempt < BACKOFF_MS.length) { await sleep(BACKOFF_MS[attempt]); continue; }
         throw new ClothsyError('UNAVAILABLE', `Could not reach Clothsy (${err.name}).`, 503);
       }
@@ -109,7 +118,7 @@ export function createClothsy({ apiKey, base, pollMs = 2500, timeoutMs = 150_000
   }
 
   async function download(url) {
-    const res = await fetchImpl(url, { signal: AbortSignal.timeout(60_000) });
+    const res = await fetchWithTimeout(fetchImpl, url, {}, 60_000);
     if (!res.ok) throw new ClothsyError('DOWNLOAD_FAILED', 'Could not download the try-on result.', 502);
     return { bytes: Buffer.from(await res.arrayBuffer()), type: res.headers.get('content-type') || 'image/jpeg' };
   }
