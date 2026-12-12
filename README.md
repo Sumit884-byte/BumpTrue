@@ -9,7 +9,7 @@ Built for HackTheFashion Global'26 (track: Fashion for Everyone) on the Clothsy 
 
 1. **Consent and privacy.** The shopper confirms she is an adult and agrees to her photo being used. Photos are held in server memory only for the session (30 min at most) and deleted when she presses *End session*. No due date or pregnancy data reaches the server.
 2. **Photo check (in the browser).** MediaPipe Pose checks for one person, head to hips in frame, a front-facing pose, a visible torso, lighting and sharpness. A bad photo is blocked before any credit is spent, with a plain fix ("Step back so your head, bump and hips are all in the photo"). Feet are optional: most maternity photos are cropped at the thigh or knee, so without feet the app checks bump and hips and says it can't check height.
-3. **Rack mode.** Add up to 4 pieces and try them all on at once. They are ranked by shape first (a preview that changed her is never the best pick), then by how long the size will last. The ranking updates as she enters her measurements. One credit per piece, with no automatic retry: she decides whether a hidden piece is worth another credit.
+3. **Rack mode.** Add up to 4 pieces and try them all on at once. They are ranked by shape first (a preview that changed her is never the best pick), then by how long the size will last. After shape, she can rank by how long it lasts, cost per wear or price. One credit per piece, with no automatic retry: she decides whether a hidden piece is worth another credit.
 4. **Try-on.** The server calls Clothsy. The API key never reaches the browser. Every call is timed (upload, render, download).
 5. **Shape check.** The app measures her photo and the result with pose landmarks plus a person mask, and compares:
    - bump width (widest row of the lower torso)
@@ -18,8 +18,12 @@ Built for HackTheFashion Global'26 (track: Fashion for Everyone) on the Clothsy 
 
    Each is corrected for how large she is drawn in each image, using the median of several scale cues (shoulder width, torso length, height, frame width), so a garment that shifts one cue, such as a dress's shoulder seams, can't fake a change.
 6. **Decide** (single piece). On a pass it shows *"Your shape was kept"*. A small change shows the preview with a warning. On a fail it re-runs once with a tighter body crop, and if it fails again the preview is **hidden** with the reason.
-7. **Trimester size planner.** From a maternity size chart and her bust, under-bump and bump measurements, it shows the size that **fits now** and the size that **still fits at week 30/34/36/40**, plus roughly when the smaller size will get tight.
-8. **What the picture can't show.** Stretch, length on a growing bump, fabric weight, bump depth, colour, and the fact that a preview is not a fit guarantee.
+7. **Shape map.** The result can be compared with her photo by sliding between them, or as a map on her own photo: green where her outline was kept, yellow for a small change, red where the AI made her narrower, blue where loose fabric adds width, grey where the two can't be compared. When a preview is hidden, the map still shows what changed without showing the misleading picture.
+8. **Trimester size planner.** From a maternity size chart and her bust, under-bump and bump measurements, it shows the size that **fits now** and the size that **still fits at week 30/34/36/40**, plus roughly when the smaller size will get tight.
+   A week slider drawn as a tape measure shows each size (or each piece on the rack) week by week, with the centimetres left at the tightest point for average and faster growth.
+9. **Cost and budget.** With a price and wears a week, each piece gets a cost per wear for the weeks its size should fit. For a budget and a number of pieces, the app checks every combination and picks the one with the most wears. Pieces that failed the shape check or got a warning are never picked.
+10. **Shopping report.** One page with the size to buy, how long it should fit and the cost of each piece, without any photo, ready to print or save as PDF.
+11. **What the picture can't show.** Stretch, length on a growing bump, fabric weight, bump depth, colour, and the fact that a preview is not a fit guarantee.
 
 ## Run it
 
@@ -28,7 +32,7 @@ Requires Node.js 22.9 or later. There are no npm dependencies.
 ```bash
 cp .env.example .env        # optional: add CLOTHSY_API_KEY for live try-ons
 npm start                   # downloads the body model once, then http://localhost:3000
-npm test                    # 35 unit and server tests
+npm test                    # 44 unit and server tests
 ```
 
 Without a key the app runs in **mock mode**: the "try-on" returns your own photo, so the whole flow works for free. A *Test tools* panel can simulate an AI that slims the body (on the first attempt only, or on every attempt), which shows the retry and hide paths.
@@ -47,6 +51,15 @@ The page can be served from a static host while the Node server stays on Render:
 2. **Vercel**: import the repo. `vercel.json` already sets the build and output folder. Set `API_BASE_URL` to the Render URL. Never put `CLOTHSY_API_KEY` here.
 
 Without `API_BASE_URL` and `ALLOWED_ORIGIN` nothing changes: one server serves both the page and the API.
+
+### Sample run
+
+A saved run lets people see the whole flow without a photo, a credit or a running backend. Only the try-on images are saved; the shape checks, the ranking and the sizes all run again in the browser.
+
+1. Run a rack with photos you have permission to publish, then open *Test tools* (add `?dev` to the URL in live mode) and press *Save this run as the sample*.
+2. Put the file at `public/sample/rack.json`, fill in its `credit` field if the photo needs attribution, and set `window.BUMPTRUE_SAMPLE = 'sample/rack.json'` in `public/config.js`.
+
+The page then offers *See a sample rack* and says whether the images are real Clothsy results or mock ones. No sample is included yet.
 
 ## How it works
 
@@ -71,6 +84,10 @@ size planner (pure JS, local only)
 | `public/js/core/photo.js` | Photo-quality checks (pure, tested) |
 | `public/js/core/sizes.js` | Trimester size planner (pure, tested) |
 | `public/js/core/rack.js` | Rack ranking: shape first, then how long the size lasts (pure, tested) |
+| `public/js/core/heatmap.js` | Shape map: compares the two outlines row by row (pure, tested) |
+| `public/js/core/timeline.js` | Week-by-week fit and centimetres to spare for a size (pure, tested) |
+| `public/js/core/cost.js` | Cost per wear and the best set of pieces for a budget (pure, tested) |
+| `public/js/ui/` | Comparison viewer, week tape and shopping report |
 | `server/limiter.js` | Queues try-on starts to stay within Clothsy's 12 a minute |
 | `public/js/vision.js` | MediaPipe Pose Landmarker (landmarks + segmentation mask), image helpers |
 | `public/js/sim.js` | Deliberate slimming warp, for tests and calibration only |
@@ -85,6 +102,14 @@ size planner (pure JS, local only)
 - Height is only checked when both images clearly show the feet (or the knees) **inside the frame**. MediaPipe reports out-of-frame ankles as "visible" with confidence 0.6–0.75, and those guessed points moved 10–20% between images.
 - An arm resting against the side, or a hand on the hip, is clipped out of the width so it isn't counted as body.
 - Limits: a front photo shows bump *width*, not depth. Arms pressed to the sides add width at the hips, so the photo check asks for arms slightly away from the body.
+
+### Shape map details
+
+- It reuses the masks and landmarks from the shape check, so it needs no extra model run and no API call.
+- The torso is read in 35 rows from below the bust to the hips. Each row's change is the median of itself and its neighbours, so one stray row can't colour the map.
+- The shape check decides the verdict, not the map. When a check measured the same area, the map's text quotes that number.
+- Above the bump, narrowing is shown as uncertain at most, because a fitted garment can pull in loose clothes.
+- Where an arm covers the edge of the body in both images, rows are measured up to the arm and the text says so. Where it does in only one, they are grey.
 
 ### Calibration
 
@@ -114,6 +139,8 @@ For a rack, the try-ons run in parallel and share one upload: image ids are kept
 - The often-quoted figure that about 3 in 5 maternity purchases are returned is an industry estimate, not a measured result of this app.
 - Test photos: use only consented adult photos (your team's own, or openly licensed). Never photos of minors. Don't commit photos to the repo.
 
+- Cost per wear assumes she wears a piece as often as she entered, in every week its size should fit. Prices are never converted between currencies.
+
 ## Licence
 
-MIT. See `LICENSE`.
+MIT. See `LICENSE`. The fonts in `public/fonts` (Gabarito and Atkinson Hyperlegible Next) are under the SIL Open Font License; their licence files are next to them.

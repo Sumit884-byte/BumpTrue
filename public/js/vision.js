@@ -1,5 +1,6 @@
 // Browser-only helpers: MediaPipe Pose (landmarks + person mask) and image utilities.
 import { toPixels, measureBody } from './core/shape.js';
+import { torsoProfile } from './core/heatmap.js';
 import { meanLuminance, laplacianVariance } from './core/photo.js';
 
 const MP_VERSION = '0.10.14';
@@ -77,6 +78,12 @@ export function measureOf(analysis, legRef) {
   const mask = analysis.masks[0];
   if (!mask || !analysis.raw[0]) throw new Error('No body found.');
   return measureBody(toPixels(analysis.raw[0], mask.width, mask.height), mask, { legRef });
+}
+
+// Outline rows of pose 0 for the shape map, in the mask's own pixel frame.
+export function profileOf(analysis) {
+  const mask = analysis.masks[0];
+  return torsoProfile(toPixels(analysis.raw[0], mask.width, mask.height), mask);
 }
 
 export function imageStats(canvas) {

@@ -127,7 +127,7 @@ export function planSizes(input, chart) {
   };
 }
 
-function num(v) {
+export function num(v) {
   if (v === '' || v == null) return null;
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? n : null;

@@ -1,6 +1,6 @@
 // Build step for hosting public/ on a static host such as Vercel, with the API elsewhere.
 // Needs API_BASE_URL, e.g. https://bumptrue.onrender.com
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 let api;
@@ -15,6 +15,7 @@ if (api.protocol !== 'https:' && api.hostname !== 'localhost') {
   process.exit(1);
 }
 const file = fileURLToPath(new URL('../public/config.js', import.meta.url));
-writeFileSync(file, `window.BUMPTRUE_API = ${JSON.stringify(api.origin)};\n`);
+const config = readFileSync(file, 'utf8');
+writeFileSync(file, config.replace(/^window\.BUMPTRUE_API = .*$/m, () => `window.BUMPTRUE_API = ${JSON.stringify(api.origin)};`));
 console.log(`Frontend will call ${api.origin}`);
 await import('./fetch-model.mjs');
