@@ -27,7 +27,7 @@ Requires Node.js 22.9 or later. There are no npm dependencies.
 ```bash
 cp .env.example .env        # optional: add CLOTHSY_API_KEY for live try-ons
 npm start                   # downloads the body model once, then http://localhost:3000
-npm test                    # 28 unit and server tests
+npm test                    # 30 unit and server tests
 ```
 
 Without a key the app runs in **mock mode**: the "try-on" returns your own photo, so the whole flow works for free. A *Test tools* panel can simulate an AI that slims the body (on the first attempt only, or on every attempt), which shows the retry and hide paths.
@@ -37,6 +37,15 @@ Without a key the app runs in **mock mode**: the "try-on" returns your own photo
 ### Deploying for judges
 
 Set `CLOTHSY_API_KEY`, `LIVE_ACCESS_CODE` (share it in the submission) and optionally `MAX_TRYONS_PER_SESSION`. The app is one Node process with no build step, so any Node host works (Railway, Render, Fly, a VPS). It must be served over HTTPS (or on localhost) for the camera and `crypto.randomUUID`.
+
+#### Frontend on Vercel, API on Render
+
+The page can be served from a static host while the Node server stays on Render:
+
+1. **Render** (web service): build `node scripts/fetch-model.mjs`, start `npm start`. Set the variables above plus `ALLOWED_ORIGIN`, the Vercel URL (for example `https://bumptrue.vercel.app`).
+2. **Vercel**: import the repo. `vercel.json` already sets the build and output folder. Set `API_BASE_URL` to the Render URL. Never put `CLOTHSY_API_KEY` here.
+
+Without `API_BASE_URL` and `ALLOWED_ORIGIN` nothing changes: one server serves both the page and the API.
 
 ## How it works
 

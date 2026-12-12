@@ -58,6 +58,8 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
   const mode = (env.TRYON_MODE || (apiKey ? 'live' : 'mock')).toLowerCase();
   if (mode === 'live' && !apiKey) throw new Error('TRYON_MODE=live needs CLOTHSY_API_KEY.');
   const accessCode = env.LIVE_ACCESS_CODE || '';
+  // Extra origins allowed to call the API, when the frontend is hosted elsewhere. Comma separated.
+  const allowedOrigins = new Set((env.ALLOWED_ORIGIN || '').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean));
   const maxPerSession = Number(env.MAX_TRYONS_PER_SESSION || 8);
   const clothsy = mode === 'live'
     ? createClothsy({ apiKey, base: env.CLOTHSY_API_BASE || 'https://api.clothsyai.fabricvton.com/api/v1', fetchImpl })
@@ -137,6 +139,17 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
     send(res, 200, { ...payload, cached: false });
   }
 
+  // Set on the response up front, so error replies carry the headers too.
+  function applyCors(req, res) {
+    if (!allowedOrigins.size) return;
+    res.setHeader('Vary', 'Origin');
+    if (!allowedOrigins.has(req.headers.origin)) return;
+    res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Session-Id, X-Access-Code');
+    res.setHeader('Access-Control-Max-Age', '600');
+  }
+
   function endSession(req, res) {
     // Header from the button; ?sid= from navigator.sendBeacon on page close (it can't set headers).
     const sessionId = String(req.headers['x-session-id'] || new URL(req.url, 'http://x').searchParams.get('sid') || '');
@@ -164,6 +177,10 @@ export function createApp(env = process.env, { fetchImpl = fetch, mockDelayMs = 
   const server = http.createServer(async (req, res) => {
     try {
       const { pathname } = new URL(req.url, 'http://x');
+      if (pathname.startsWith('/api/')) {
+        applyCors(req, res);
+        if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+      }
       if (pathname === '/api/status' && req.method === 'GET') {
         return send(res, 200, { mode, accessCodeRequired: mode === 'live' && !!accessCode, credits: await credits(), maxPerSession });
       }

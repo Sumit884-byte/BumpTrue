@@ -18,6 +18,7 @@ const el = (tag, attrs = {}, ...kids) => {
 };
 const newSessionId = () => (crypto.randomUUID ? crypto.randomUUID()
   : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''));
+const api = (path) => `${window.BUMPTRUE_API ? `${window.BUMPTRUE_API}/` : ''}api/${path}`;
 const sec = (ms) => `${(ms / 1000).toFixed(1)} s`;
 
 const state = {
@@ -31,13 +32,15 @@ const state = {
 
 // ---------- Status + consent ----------
 async function loadStatus() {
+  const pill = $('#mode-pill');
+  if (!state.status) { pill.hidden = false; pill.textContent = 'Connecting…'; }
   try {
-    state.status = await (await fetch('api/status')).json();
+    state.status = await (await fetch(api('status'))).json();
   } catch {
     state.status = { mode: 'offline' };
   }
-  const pill = $('#mode-pill');
   pill.hidden = false;
+  pill.classList.remove('mock');
   if (state.status.mode === 'live') {
     pill.textContent = state.status.credits != null ? `Live · ${state.status.credits} credits left` : 'Live try-on';
   } else {
@@ -45,9 +48,20 @@ async function loadStatus() {
     pill.classList.add('mock');
   }
   $('#access-wrap').hidden = !state.status.accessCodeRequired;
+  keepAccessFieldReachable();
   const dev = state.status.mode === 'mock' || new URLSearchParams(location.search).has('dev');
   $('#dev-panel').hidden = !dev;
   state.dev = dev;
+  updateTryButton();
+}
+
+// The code field sits in the consent step. If she left that step without a code (skipped it, or a
+// sleeping backend answered late), move the field next to the try-on button.
+function keepAccessFieldReachable() {
+  const wrap = $('#access-wrap');
+  if ($('#consent').hidden && $('#consent').contains(wrap) && !$('#access-code').value.trim()) {
+    $('#tryon-go').parentElement.before(wrap);
+  }
 }
 
 function wireConsent() {
@@ -57,6 +71,7 @@ function wireConsent() {
   $('#consent-go').addEventListener('click', () => {
     $('#consent').hidden = true;
     $('#app').hidden = false;
+    keepAccessFieldReachable();
     $('#person-file').focus();
     showModelStatus('Loading the body model (about 19 MB, first time only)…');
     loadBodyModel()
@@ -135,16 +150,17 @@ async function onGarmentFile(file) {
 }
 
 function updateTryButton() {
-  const ready = state.person && state.garment && !state.busy;
+  const ready = state.status && state.person && state.garment && !state.busy;
   $('#tryon-go').disabled = !ready;
   $('#tryon-hint').textContent = state.busy ? 'Working…'
     : !state.person ? 'Add a photo that passes the check.'
-      : !state.garment ? 'Add a garment photo.' : 'Uses one try-on credit. If the shape check fails we try once more.';
+      : !state.garment ? 'Add a garment photo.'
+        : !state.status ? 'Connecting to the try-on server…' : 'Uses one try-on credit. If the shape check fails we try once more.';
 }
 
 // ---------- Try-on + shape check ----------
 async function callTryOn(personCanvas, attempt) {
-  const res = await fetch('api/tryon', {
+  const res = await fetch(api('tryon'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -358,7 +374,7 @@ async function loadChart() {
 // ---------- End session ----------
 async function endSession() {
   try {
-    await fetch('api/session/end', { method: 'POST', headers: { 'X-Session-Id': state.sessionId } });
+    await fetch(api('session/end'), { method: 'POST', headers: { 'X-Session-Id': state.sessionId } });
   } catch { /* server unreachable: nothing stored there anyway */ }
   location.reload();
 }
@@ -373,5 +389,5 @@ $('#tryon-go').addEventListener('click', () => { if (!state.busy) runTryOn(); })
 $('#size-form').addEventListener('input', renderPlan);
 $('#end-session').addEventListener('click', endSession);
 window.addEventListener('pagehide', () => {
-  navigator.sendBeacon?.('api/session/end?sid=' + encodeURIComponent(state.sessionId));
+  navigator.sendBeacon?.(api(`session/end?sid=${encodeURIComponent(state.sessionId)}`));
 });

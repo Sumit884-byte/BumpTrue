@@ -102,3 +102,33 @@ test('live mode talks to Clothsy with the right contract', async () => {
     server.close();
   }
 });
+
+test('CORS: an allowed origin can preflight and read replies, including errors', async () => {
+  const origin = 'https://bumptrue.vercel.app';
+  const { server, base } = await start({ ALLOWED_ORIGIN: `${origin}/, http://localhost:5000` });
+  try {
+    const pre = await fetch(base + '/api/tryon', { method: 'OPTIONS', headers: { Origin: origin } });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get('access-control-allow-origin'), origin);
+    for (const h of ['Content-Type', 'X-Session-Id', 'X-Access-Code']) {
+      assert.ok(pre.headers.get('access-control-allow-headers').includes(h));
+    }
+    const denied = await post(base, '/api/tryon', { person: JPEG, garment: JPEG }, { Origin: origin });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers.get('access-control-allow-origin'), origin);
+  } finally {
+    server.close();
+  }
+});
+
+test('CORS: other origins get no access, and it is off by default', async () => {
+  for (const env of [{}, { ALLOWED_ORIGIN: 'https://bumptrue.vercel.app' }]) {
+    const { server, base } = await start(env);
+    try {
+      const res = await fetch(base + '/api/status', { headers: { Origin: 'https://evil.example' } });
+      assert.equal(res.headers.get('access-control-allow-origin'), null);
+    } finally {
+      server.close();
+    }
+  }
+});
