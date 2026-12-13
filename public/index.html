@@ -6,17 +6,34 @@
   <title>BumpTrue: maternity try-on that keeps your shape</title>
   <meta name="description" content="See maternity clothes on your real body, and find the size that still fits in the third trimester.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="theme-color" content="#5b3cc4">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to the content</a>
   <header class="top">
     <div class="wrap top-inner">
-      <a class="brand" href="./">Bump<span>True</span></a>
+      <a class="brand" href="./" data-no-i18n>Bump<span>True</span></a>
+      <nav class="top-nav" aria-label="Sections">
+        <a href="#step-inputs">Try on</a>
+        <a href="#platform">Wardrobe</a>
+      </nav>
       <span id="mode-pill" class="pill" hidden></span>
+      <label class="lang">
+        <span class="visually-hidden">Language</span>
+        <select id="language" data-no-i18n aria-label="Language">
+          <option value="en">English</option>
+          <option value="hi">हिन्दी</option>
+          <option value="bn">বাংলা</option>
+        </select>
+      </label>
     </div>
   </header>
+  <div id="live" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 
-  <main class="wrap">
+  <main class="wrap" id="main" tabindex="-1">
     <section class="hero">
       <div class="hero-text">
       <h1>See it on your body, not an AI's idea of it.</h1>
@@ -250,10 +267,146 @@
         <ul id="limits" class="limits"></ul>
       </section>
     </div>
+
+    <!-- Wardrobe, outfits, products and size charts. Works without the try-on consent: nothing here sends a photo anywhere. -->
+    <section class="card platform" id="platform" aria-labelledby="platform-title">
+      <h2 id="platform-title">Your maternity wardrobe</h2>
+      <p class="hint">Plan what you own, what to wear and what to buy. Nothing is saved on this device until you tick the box in the Wardrobe tab, and nothing here is sent to a server except a product web address when you ask us to read it.</p>
+      <div class="ptabs" role="tablist" aria-label="Wardrobe tools">
+        <button type="button" role="tab" id="tab-wardrobe" aria-controls="panel-wardrobe" aria-selected="true">Wardrobe</button>
+        <button type="button" role="tab" id="tab-outfits" aria-controls="panel-outfits" aria-selected="false" tabindex="-1">Outfits</button>
+        <button type="button" role="tab" id="tab-capsule" aria-controls="panel-capsule" aria-selected="false" tabindex="-1">Capsule plan</button>
+        <button type="button" role="tab" id="tab-shop" aria-controls="panel-shop" aria-selected="false" tabindex="-1">Add a product</button>
+        <button type="button" role="tab" id="tab-charts" aria-controls="panel-charts" aria-selected="false" tabindex="-1">Size charts</button>
+      </div>
+
+      <div role="tabpanel" id="panel-wardrobe" aria-labelledby="tab-wardrobe" tabindex="0">
+        <label class="check"><input type="checkbox" id="wd-consent"> <span>Save my wardrobe on this device. Photos and details are kept in this browser only. You can export or delete them at any time.</span></label>
+        <p id="wd-storage-note" class="hint" role="status"></p>
+        <form id="wd-form" class="grid" autocomplete="off">
+          <label class="field">Photo (optional)<input type="file" id="wd-photo" accept="image/jpeg,image/png,image/webp"></label>
+          <label class="field">Name<input id="wd-name" maxlength="80" placeholder="e.g. Navy wrap dress"></label>
+          <label class="field">Type<select id="wd-category"></select></label>
+          <label class="field">Colour<select id="wd-colour"></select></label>
+          <label class="field">Price paid (optional)<input id="wd-price" type="number" min="0" step="any" inputmode="decimal"></label>
+          <label class="field">Size on the label<input id="wd-size" maxlength="12" placeholder="e.g. M"></label>
+          <label class="field">Nursing access<select id="wd-nursing">
+            <option value="unknown">Not sure</option><option value="yes">Yes</option><option value="maybe">Maybe</option><option value="no">No</option>
+          </select></label>
+          <fieldset class="stages"><legend>Useful during</legend>
+            <label class="check"><input type="checkbox" name="stage" value="pregnant" checked> Pregnancy</label>
+            <label class="check"><input type="checkbox" name="stage" value="nursing"> Nursing</label>
+            <label class="check"><input type="checkbox" name="stage" value="postpartum"> After birth</label>
+          </fieldset>
+          <div class="actions"><button type="submit" class="btn">Add to my wardrobe</button></div>
+        </form>
+        <p id="wd-note" class="hint" role="status"></p>
+        <label class="field">Sizes I might wear after birth (optional)
+          <input id="wd-pp-sizes" placeholder="e.g. M, L" maxlength="40">
+        </label>
+        <p class="hint">This is your own list. We do not guess how your body will change.</p>
+        <div class="actions">
+          <button type="button" class="btn ghost" id="wd-export">Download my wardrobe</button>
+          <button type="button" class="btn ghost" id="wd-delete">Delete my wardrobe</button>
+        </div>
+        <ul id="wd-list" class="wd-list"></ul>
+        <div id="wd-insights" class="insights"></div>
+      </div>
+
+      <div role="tabpanel" id="panel-outfits" aria-labelledby="tab-outfits" tabindex="0" hidden>
+        <p class="hint">Outfits are built from what you own first. We only suggest buying something if you do not own enough for the occasion. Rendering an outfit on your photo is optional and uses one try-on credit per piece.</p>
+        <form id="of-form" class="grid" autocomplete="off">
+          <label class="field">Occasion<select id="of-occasion"></select></label>
+          <label class="field">Stage<select id="of-stage"></select></label>
+          <label class="field">Temperature today in °C (optional)<input id="of-temp" type="number" min="-20" max="50" inputmode="numeric"></label>
+          <label class="field">Ethnic wear<select id="of-ethnic"><option value="any">No preference</option><option value="prefer">Prefer it</option><option value="avoid">Leave it out</option></select></label>
+          <label class="field">Coverage<select id="of-modesty"><option value="any">No preference</option><option value="covered">Knee-length or longer</option></select></label>
+          <label class="field">Comfort<select id="of-comfort"><option value="any">No preference</option><option value="high">Stretchy or adjustable first</option></select></label>
+          <label class="field">Most I would spend on something new (optional)<input id="of-budget" type="number" min="0" step="any" inputmode="decimal"></label>
+          <div class="actions"><button type="submit" class="btn">Suggest outfits</button></div>
+        </form>
+        <ol id="of-list" class="of-list" aria-live="polite"></ol>
+      </div>
+
+      <div role="tabpanel" id="panel-capsule" aria-labelledby="tab-capsule" tabindex="0" hidden>
+        <p class="hint">Which few pieces to buy to fill the gaps, within your budget, using the products in your shopping list. With up to 16 products it checks every combination. With more it uses a shortcut and says so.</p>
+        <form id="cp-form" class="grid" autocomplete="off">
+          <label class="field">Stage<select id="cp-stage"></select></label>
+          <label class="field">Budget<input id="cp-budget" type="number" min="0" step="any" inputmode="decimal" placeholder="e.g. 5000"></label>
+          <div class="actions"><button type="submit" class="btn">Plan my capsule</button></div>
+        </form>
+        <div id="cp-result" aria-live="polite"></div>
+        <h3>Planning ahead</h3>
+        <div id="cp-future"></div>
+      </div>
+
+      <div role="tabpanel" id="panel-shop" aria-labelledby="tab-shop" tabindex="0" hidden>
+        <form id="shop-url-form" class="grid" autocomplete="off">
+          <label class="field wide">Product page address<input id="shop-url" type="url" placeholder="https://shop.example/product" maxlength="2000"></label>
+          <div class="actions"><button type="submit" class="btn" id="shop-read">Read this page</button></div>
+        </form>
+        <p class="hint">We read the details the shop publishes about the product, and only if its robots.txt allows it. If a shop does not allow it, add the product by hand below. Each page we read counts towards a limit for this session.</p>
+        <p id="shop-status" class="status" role="status"></p>
+        <details class="manual">
+          <summary>Add a product by hand</summary>
+          <form id="shop-form" class="grid" autocomplete="off">
+            <label class="field">Name<input id="sp-name" maxlength="120" required></label>
+            <label class="field">Type<select id="sp-category"></select></label>
+            <label class="field">Colour<select id="sp-colour"></select></label>
+            <label class="field">Price<input id="sp-price" type="number" min="0" step="any" inputmode="decimal"></label>
+            <label class="field">Currency<input id="sp-currency" maxlength="3" placeholder="INR" value="INR"></label>
+            <label class="field">Fabric or composition<input id="sp-composition" maxlength="160" placeholder="e.g. 95% cotton, 5% elastane"></label>
+            <label class="field">Product photo (optional)<input type="file" id="sp-photo" accept="image/jpeg,image/png,image/webp"></label>
+            <label class="field wide">Description or notes<input id="sp-notes" maxlength="300" placeholder="Paste anything it says about nursing, zips or wrap"></label>
+            <div class="actions"><button type="submit" class="btn">Add to my shopping list</button></div>
+          </form>
+        </details>
+        <details class="manual">
+          <summary>Import a catalog (CSV)</summary>
+          <label class="field">CSV file<input type="file" id="shop-csv" accept=".csv,text/csv"></label>
+          <p class="hint">Columns: name, price, currency, url, image_url, category, colour, composition, stretch, sizes. Rows we cannot use are listed, never guessed.</p>
+        </details>
+        <h3>Your shopping list</h3>
+        <ul id="shop-list" class="wd-list"></ul>
+      </div>
+
+      <div role="tabpanel" id="panel-charts" aria-labelledby="tab-charts" tabindex="0" hidden>
+        <p class="hint">The size planner uses the chart chosen here. The built-in chart is an example, not a real brand. Add a brand's published chart to get that brand's sizes.</p>
+        <label class="field">Chart in use<select id="chart-select"></select></label>
+        <div id="chart-info" class="insights" aria-live="polite"></div>
+        <details class="manual">
+          <summary>Add a chart from a file</summary>
+          <label class="field">CSV or JSON file<input type="file" id="chart-file" accept=".csv,.json,text/csv,application/json"></label>
+          <p class="hint">Measurements in centimetres or inches. Optional header lines in a CSV: <code># brand: …</code>, <code># unit: in</code>, <code># basis: garment</code>, <code># retrieved: 2026-01-31</code>.</p>
+        </details>
+        <details class="manual">
+          <summary>Add a chart from a screenshot or pasted table</summary>
+          <label class="field">Screenshot<input type="file" id="chart-image" accept="image/jpeg,image/png,image/webp"></label>
+          <p class="hint">The picture is read on this device and is not uploaded. Pressing the button downloads a small text reader from the jsDelivr network, plus its English language data. If you would rather not, paste the table text below.</p>
+          <label class="field wide">Table text<textarea id="chart-text" rows="6" placeholder="S 8-10 84-92 88-96 104"></textarea></label>
+          <label class="field">Column order<input id="chart-columns" value="label, uk, bust, underBump, bumpMax"></label>
+          <div class="actions">
+            <button type="button" class="btn ghost" id="chart-read">Read the screenshot</button>
+            <button type="button" class="btn" id="chart-check">Check the table</button>
+          </div>
+          <p id="chart-status" class="status" role="status"></p>
+          <div id="chart-verify"></div>
+        </details>
+        <details class="manual">
+          <summary>Compare two brands</summary>
+          <div class="grid">
+            <label class="field">Brand A size<select id="cmp-a"></select></label>
+            <label class="field">Compare with<select id="cmp-b"></select></label>
+          </div>
+          <div id="cmp-result" aria-live="polite"></div>
+        </details>
+      </div>
+    </section>
   </main>
 
   <footer class="wrap foot">
     <button id="end-session" class="btn ghost">End session and delete my photos</button>
+    <p class="hint">Language packs for Hindi and Bengali are first drafts that have not been reviewed by native speakers. Text the app builds while it works, such as size advice, is still in English.</p>
     <p class="hint">BumpTrue is a hackathon prototype built on the Clothsy AI try-on API. A preview is an AI image, not a fit guarantee. The size planner gives estimates, not medical advice.</p>
   </footer>
 
