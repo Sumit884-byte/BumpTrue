@@ -32,9 +32,13 @@ Requires Node.js 22.9 or later. There are no npm dependencies.
 ```bash
 cp .env.example .env        # optional: add CLOTHSY_API_KEY for live try-ons
 npm start                   # downloads the body model once, then http://localhost:3000
-npm test                    # 70 unit and server tests
+npm test                    # 152 unit and server tests
+npm run check               # every page id and reference resolves, every file parses
+npm run i18n                # how much of the page the Hindi and Bengali packs cover
 npm run bench               # timings for the Phase 3 browser logic (synthetic images)
 ```
+
+`npm run smoke` drives a real headless Edge or Chrome through the app (see [`docs/phase-4.md`](docs/phase-4.md)). It needs a mock-mode server and has two steps, `online` then `offline`.
 
 Without a key the app runs in **mock mode**: the "try-on" returns your own photo, so the whole flow works for free. A *Test tools* panel can simulate an AI that slims the body (on the first attempt only, or on every attempt), which shows the retry and hide paths.
 
@@ -74,6 +78,19 @@ Everything below runs in the browser and costs no credits. Details, limits and m
 - **Personal growth projection.** With four or more saved measurement weeks, a robust line fit (Theil-Sen with leave-one-out rejection) replaces the chart's growth rate, and the plan shows a range. Saving is off until you tick *Remember on this device*, and *End session* deletes it. These are clothing-fit estimates, not medical predictions.
 - **Performance.** Garment analysis runs in a module Web Worker with a main-thread fallback, on an image downscaled to 192 px. The person mask from the shape check is reused, so garment analysis adds no pose inference.
 
+## Phase 4: maternity platform
+
+Details, protections, checks and limits are in [`docs/phase-4.md`](docs/phase-4.md).
+
+- **Size charts.** Add a brand's chart from CSV, JSON, a pasted table or a screenshot. Every row is validated, and a pasted or screenshot table is a draft the shopper must check cell by cell. Garment measurements are converted to body measurements. **No real brand chart is bundled**: the only chart shipped is the labelled example.
+- **Product import.** Paste a product address and the server reads the page's own structured data, if the site's `robots.txt` allows it. The fetch refuses private and internal addresses at every redirect and at connect time, and caps size and time. Or add a product by hand, or import a CSV catalog.
+- **Wardrobe.** What she owns, with wear counts, similar-item warnings, gaps and what to reuse. It lives in memory until she ticks *Save my wardrobe on this device*; unticking erases the saved copy, and she can download or delete everything.
+- **Outfits and capsule plan.** Outfits are built from owned pieces first, each with its reasons. The capsule plan picks which few pieces to buy within a budget, checking every combination for up to 16 candidates.
+- **Nursing and postpartum.** Nursing features come from product text only and are labelled that way. Postpartum use depends on adjustability and a size list she types, not on guesses about her body.
+- **Installable and offline.** A service worker keeps the app itself (and nothing personal) so it opens with no connection. Try-on, body analysis and the product reader still need one.
+- **Hindi and Bengali.** Every string on the page is translated, but the packs are **drafts that no native speaker has reviewed**. Sentences built by the code stay in English.
+- **Not built:** rental and resale, retailer partner APIs, encrypted storage, image-based nursing detection.
+
 ## How it works
 
 ```
@@ -112,6 +129,15 @@ size planner (pure JS, local only)
 | `public/js/core/fabric.js` | Fabric profile and stretch handling (pure, tested) |
 | `public/js/core/personalization.js` | Robust personal growth model (pure, tested) |
 | `public/js/workers/garment-worker.js` | Runs garment analysis off the main thread |
+| `public/js/core/{csv,units,charts}.js` | CSV reading, size conversions, size chart import, validation and comparison (pure, tested) |
+| `public/js/core/{catalog,shopping}.js` | Catalog CSV import and the shopping list (pure, tested) |
+| `public/js/core/{wardrobe,taxonomy,colour}.js` | Wardrobe with opt-in storage, garment types, colour naming (pure, tested) |
+| `public/js/core/{outfits,capsule,nursing}.js` | Outfit suggestions, capsule plan, nursing and postpartum notes (pure, tested) |
+| `server/{safe-fetch,robots,product-extract,importer}.js` | Product import: hardened fetch, robots.txt, structured data, affiliate disclosure |
+| `public/js/{i18n,lang}.js`, `public/locales/` | Language switching and the Hindi and Bengali draft packs |
+| `public/js/{platform,storage,ocr}.js`, `public/js/ui/*-ui.js` | Wardrobe, shop and size chart panels, IndexedDB, optional screenshot reader |
+| `public/sw.js`, `public/manifest.webmanifest`, `public/icons/` | Offline app shell and install metadata |
+| `scripts/{check-ui,i18n-coverage,smoke-browser,make-icons}.mjs` | Static page check, language coverage, real-browser smoke test, icon generator |
 
 ### Shape check details
 

@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createClothsy, ClothsyError } from './clothsy.js';
+import { createImporter, parseAffiliateConfig, ImportError } from './importer.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const MAX_BODY = 14 * 1024 * 1024;
@@ -14,7 +15,7 @@ export const SESSION_TTL_MS = CACHE_TTL_MS;
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon',
+  '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.task': 'application/octet-stream',
 };
 
 class HttpError extends Error {
@@ -55,7 +56,7 @@ function send(res, status, body, headers = {}) {
 }
 
 export function createApp(env = process.env, {
-  fetchImpl = fetch, mockDelayMs = 1200, now = Date.now, sweepMs = 60_000,
+  fetchImpl = fetch, mockDelayMs = 1200, now = Date.now, sweepMs = 60_000, importer: injectedImporter = null,
 } = {}) {
   const apiKey = env.CLOTHSY_API_KEY || '';
   const mode = (env.TRYON_MODE || (apiKey ? 'live' : 'mock')).toLowerCase();
@@ -74,12 +75,20 @@ export function createApp(env = process.env, {
   const cache = new Map(); // key -> { sessionId, payload, at }
   const uploads = new Map(); // session + image hash -> { sessionId, id: Promise<image id>, at }
   const usage = new Map(); // sessionId -> { count, at }
+  const imports = new Map(); // sessionId -> { count, at }, product imports this session
+  const importEnabled = env.IMPORT_ENABLED !== '0';
+  const maxImports = Number(env.MAX_IMPORTS_PER_SESSION || 20);
+  const MAX_IMPORTS_AT_ONCE = 4;
+  let importsRunning = 0;
+  const importer = injectedImporter || createImporter({ affiliate: parseAffiliateConfig(env.AFFILIATE_LINKS) });
   const sweep = setInterval(() => {
     const t = clock();
     for (const map of [cache, uploads]) {
       for (const [k, v] of map) if (t - v.at > CACHE_TTL_MS) map.delete(k);
     }
-    for (const [k, v] of usage) if (t - v.at > CACHE_TTL_MS) usage.delete(k);
+    for (const map of [usage, imports]) {
+      for (const [k, v] of map) if (t - v.at > CACHE_TTL_MS) map.delete(k);
+    }
   }, sweepMs);
   sweep.unref();
 
@@ -182,7 +191,33 @@ export function createApp(env = process.env, {
     for (const [k, v] of cache) if (v.sessionId === sessionId) { cache.delete(k); removed++; }
     for (const [k, v] of uploads) if (v.sessionId === sessionId) uploads.delete(k);
     usage.delete(sessionId);
+    imports.delete(sessionId);
     send(res, 200, { removed });
+  }
+
+  // Reads one product page or photo for a shopper. It is a fetch on our network's behalf, so it is
+  // limited like a try-on: a session id, the access code in live mode, a per-session cap, few at once.
+  async function handleImport(req, res, kind) {
+    if (!importEnabled) throw new HttpError(404, 'IMPORT_OFF', 'Product import is turned off on this server.');
+    const sessionId = String(req.headers['x-session-id'] || '');
+    if (!/^[A-Za-z0-9-]{16,64}$/.test(sessionId)) throw new HttpError(400, 'NO_SESSION', 'Missing session id.');
+    if (mode === 'live' && accessCode && req.headers['x-access-code'] !== accessCode) {
+      throw new HttpError(403, 'ACCESS_CODE', 'This demo needs an access code.');
+    }
+    const body = await readJson(req);
+    const url = String(body.url || '').trim();
+    if (!url || url.length > 2000) throw new HttpError(400, 'BAD_URL', 'Send a web address in "url".');
+    const used = imports.get(sessionId)?.count || 0;
+    if (used >= maxImports) throw new HttpError(429, 'IMPORT_LIMIT', `This session has used its ${maxImports} imports.`);
+    if (importsRunning >= MAX_IMPORTS_AT_ONCE) throw new HttpError(429, 'BUSY', 'Too many imports are running. Try again in a moment.');
+    imports.set(sessionId, { count: used + 1, at: clock() });
+    importsRunning++;
+    try {
+      const result = kind === 'image' ? await importer.importImage(url) : await importer.importUrl(url);
+      send(res, 200, result);
+    } finally {
+      importsRunning--;
+    }
   }
 
   async function serveStatic(req, res) {
@@ -212,16 +247,18 @@ export function createApp(env = process.env, {
           accessCodeRequired: mode === 'live' && !!accessCode,
           credits: await credits(),
           maxPerSession,
-          capabilities: { sideProfileRender: false, sideProfileVerification: true, garmentFidelity: true },
+          capabilities: { sideProfileRender: false, sideProfileVerification: true, garmentFidelity: true, productImport: importEnabled },
         });
       }
+      if (pathname === '/api/import/url' && req.method === 'POST') return await handleImport(req, res, 'page');
+      if (pathname === '/api/import/image' && req.method === 'POST') return await handleImport(req, res, 'image');
       if (pathname === '/api/tryon' && req.method === 'POST') return await handleTryOn(req, res);
       if (pathname === '/api/session/end' && req.method === 'POST') return endSession(req, res);
       if (pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found' });
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Method not allowed' });
       return await serveStatic(req, res);
     } catch (err) {
-      if (err instanceof HttpError || err instanceof ClothsyError) {
+      if (err instanceof HttpError || err instanceof ClothsyError || err instanceof ImportError) {
         return send(res, err.status || 500, { error: err.message, code: err.code });
       }
       console.error(err);
@@ -229,5 +266,5 @@ export function createApp(env = process.env, {
     }
   });
   server.on('close', () => clearInterval(sweep));
-  return { server, mode, usage, cache, uploads };
+  return { server, mode, usage, cache, uploads, imports };
 }

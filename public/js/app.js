@@ -15,6 +15,9 @@ import { rankRack, explainBest, PRIORITIES, MAX_RACK } from './core/rack.js';
 import { fitSegments, roomAt, usableWeeks } from './core/timeline.js';
 import { costPerWear, bestBasket, money, CURRENCIES } from './core/cost.js';
 import { slimWarp } from './sim.js';
+import { CATEGORIES } from './core/taxonomy.js';
+import { initLanguage, announce as say } from './lang.js';
+import { initPlatform } from './platform.js';
 import { $, el } from './ui/dom.js';
 import { buildViewer } from './ui/viewer.js';
 import { renderTape } from './ui/tape.js';
@@ -115,6 +118,7 @@ function renderChecks(list, checks) {
     const icon = c.ok ? '✓' : c.level === 'warn' ? '!' : '✕';
     return el('li', { class: cls }, el('span', { class: 'ico', 'aria-hidden': 'true' }, icon), el('span', {}, c.message));
   }));
+  say(checks.map((c) => c.message).join(' ')); // the photo checks, read out for screen reader users
 }
 
 async function onPersonFile(file) {
@@ -219,41 +223,51 @@ async function onSideResultFile(file) {
 const STRETCH_LABEL = { none: 'Little stretch', some: 'Some stretch', high: 'Very stretchy' };
 const TYPE_LABEL = { dress: 'Dress', top: 'Top', overBump: 'Over-bump bottoms', underBump: 'Under-bump bottoms' };
 
+const STRETCH_OF = { low: 'none', medium: 'some', high: 'high' };
+
+// One way onto the rack for every source: an upload, a wardrobe piece or a product.
+// `known` carries what the shopper or a product page already told us, which beats any guess.
+function pushRackEntry(canvas, title, known = {}) {
+  const confirmed = !!known.type;
+  const entry = {
+    dataUrl: canvasToDataUrl(canvas),
+    title: String(title || '').slice(0, 120),
+    type: known.type || 'dress',
+    stretch: STRETCH_OF[known.profile?.stretch] || 'some',
+    price: known.price > 0 ? String(known.price) : '',
+    perWeek: '2',
+    profile: normalizeProfile(known.profile || { source: 'user' }),
+    classification: null,
+    features: null,
+    featuresPromise: null,
+    typeConfirmed: confirmed,
+  };
+  state.rack.push(entry);
+  // Local classification and feature extraction. No image leaves the browser
+  // for this step, and the shopper can always override the suggestion.
+  entry.featuresPromise = analyzeGarmentImage(canvas, { type: entry.type })
+    .then((result) => {
+      entry.features = result.features;
+      entry.classification = result.classification;
+      if (!entry.typeConfirmed && result.classification.type && result.classification.confidence >= 0.55) {
+        entry.type = result.classification.type;
+      }
+      renderRackList();
+    })
+    .catch(() => {
+      entry.features = null;
+      entry.classification = null;
+    });
+  return entry;
+}
+
 async function onGarmentFiles(files) {
   const room = MAX_RACK - state.rack.length;
   const problems = files.length > room ? [`A rack holds ${MAX_RACK} pieces, so we left out the last ${files.length - room}.`] : [];
   for (const file of files.slice(0, room)) {
     try {
       const canvas = await fileToCanvas(file);
-      const entry = {
-        dataUrl: canvasToDataUrl(canvas),
-        title: file.name.replace(/\.[a-z]+$/i, '').replace(/[-_]+/g, ' ').slice(0, 120),
-        type: 'dress',
-        stretch: 'some',
-        price: '',
-        perWeek: '2',
-        profile: normalizeProfile({ source: 'user' }),
-        classification: null,
-        features: null,
-        featuresPromise: null,
-        typeConfirmed: false,
-      };
-      state.rack.push(entry);
-      // Local classification and feature extraction. No image leaves the browser
-      // for this step, and the shopper can always override the suggestion.
-      entry.featuresPromise = analyzeGarmentImage(canvas, { type: entry.type })
-        .then((result) => {
-          entry.features = result.features;
-          entry.classification = result.classification;
-          if (!entry.typeConfirmed && result.classification.type && result.classification.confidence >= 0.55) {
-            entry.type = result.classification.type;
-          }
-          renderRackList();
-        })
-        .catch(() => {
-          entry.features = null;
-          entry.classification = null;
-        });
+      pushRackEntry(canvas, file.name.replace(/\.[a-z]+$/i, '').replace(/[-_]+/g, ' '));
     } catch (err) {
       problems.push(`${file.name}: ${err.message || 'could not read that image.'}`);
     }
@@ -261,6 +275,18 @@ async function onGarmentFiles(files) {
   $('#garment-error').textContent = problems.join(' ');
   $('#garment-error').hidden = !problems.length;
   renderRackList();
+}
+
+// A wardrobe or shopping-list piece joins the rack. Nothing is spent until she presses Try it on.
+// The picture is loaded into a canvas first, so it is checked and re-encoded like any upload.
+async function addToRack({ dataUrl, title, category, price, profile }) {
+  if (state.rack.length >= MAX_RACK || !dataUrl) return null;
+  let canvas;
+  try { canvas = await loadCanvas(dataUrl); } catch { return null; }
+  if (state.rack.length >= MAX_RACK) return null; // another piece may have taken the last place meanwhile
+  const entry = pushRackEntry(canvas, title, { type: CATEGORIES[category]?.planner, price, profile });
+  renderRackList();
+  return entry;
 }
 
 function profileDetails(g) {
@@ -736,6 +762,7 @@ function showVerdict(kind, title, text) {
   v.className = `verdict ${kind}`;
   v.replaceChildren(el('b', {}, title), el('span', {}, text));
   v.hidden = false;
+  say(`${title}. ${text}`); // read out for screen reader users
 }
 
 function renderAttemptLog(attempts) {
@@ -962,11 +989,20 @@ function renderLimits(input) {
   $('#limits').replaceChildren(...items.map(([b, t]) => el('li', {}, el('b', {}, b), ' ', t)));
 }
 
+let exampleChart = null;
+
+// The planner reads `chart` (always in body measurements); the note describes the chart the shopper picked.
+function setChart(chart, picked = chart) {
+  state.chart = chart;
+  const name = [picked.brand, picked.name].filter(Boolean).join(' · ');
+  $('#chart-note').textContent = `Size chart: ${name || 'chart'}.${picked.note ? ` ${picked.note}` : ''}`;
+  renderPlan();
+}
+
 async function loadChart() {
   try {
-    state.chart = await (await fetch('data/size-chart.json')).json();
-    $('#chart-note').textContent = `Size chart: ${state.chart.brand}. ${state.chart.note}`;
-    renderPlan();
+    exampleChart = await (await fetch('data/size-chart.json')).json();
+    setChart(exampleChart);
   } catch {
     $('#size-result').textContent = 'Could not load the size chart.';
   }
@@ -1048,7 +1084,37 @@ $('#compare').addEventListener('click', (e) => { if (e.target === e.currentTarge
 $('#compare').addEventListener('close', () => $('#compare-body').replaceChildren());
 wireConsent();
 loadStatus();
-loadChart();
+
+// The try-on works as soon as the example chart is loaded. The language packs and the wardrobe,
+// product and chart panels start after that, and a failure in them never stops the try-on.
+(async () => {
+  await loadChart();
+  try { await initLanguage(); } catch (err) { console.error(err); }
+  try {
+    await initPlatform({
+      api,
+      headers: () => ({
+        'X-Session-Id': state.sessionId,
+        ...(state.status?.accessCodeRequired ? { 'X-Access-Code': $('#access-code').value.trim() } : {}),
+      }),
+      announce: say,
+      fileToCanvas, canvasToDataUrl, analyzeGarmentImage,
+      currency: () => $('#currency').value,
+      rackRoom: () => MAX_RACK - state.rack.length,
+      addToRack,
+      setChart,
+      loadExampleChart: async () => exampleChart || (await fetch('data/size-chart.json')).json(),
+    });
+  } catch (err) {
+    console.error(err);
+    const p = $('#platform');
+    if (p) p.prepend(el('p', { class: 'warn-line', role: 'alert' }, 'The wardrobe tools could not start. The try-on above still works.'));
+  }
+})();
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => { /* installing is optional */ }); });
+}
 $('#person-file').addEventListener('change', (e) => e.target.files[0] && onPersonFile(e.target.files[0]));
 $('#side-file').addEventListener('change', (e) => {
   const file = e.target.files[0];

@@ -5,6 +5,7 @@
   --ink: #221a3a;
   --muted: #5f5876;
   --line: #ddd7ec;
+  --edge: #8a829f;
   --bg: #f4f2fa;
   --card: #ffffff;
   --brand: #5b3cc4;
@@ -26,7 +27,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --ink: #efebfb; --muted: #b0a8c9; --line: #3d3557; --bg: #17122a; --card: #211a38;
+    --ink: #efebfb; --muted: #b0a8c9; --line: #3d3557; --edge: #8d85a8; --bg: #17122a; --card: #211a38;
     --brand: #b5a0ff; --on-brand: #1c1238; --brand-soft: #32285a;
     --ok: #7fd9a8; --ok-soft: #17382a; --warn: #f3c46b; --warn-soft: #3d2e12; --bad: #ff9d94; --bad-soft: #451e20;
   }
@@ -305,10 +306,69 @@ dialog :is(.slide, .map) canvas { max-height: calc(100vh - 230px); }
 .profile-details summary { cursor: pointer; font-size: .88rem; color: var(--brand); }
 .profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
 .profile-grid label { font-size: .82rem; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
-.profile-grid input, .profile-grid select { font: inherit; font-size: .85rem; padding: .4em; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); }
+.profile-grid input, .profile-grid select { font: inherit; font-size: .85rem; padding: .4em; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--ink); }
 .classification { font-size: .8rem; color: var(--muted); grid-column: 1 / -1; }
 .classification.confirmed { color: var(--ok); }
 .projection-range { color: var(--muted); font-size: .88rem; }
 .verdict.unverifiable { background: var(--line); color: var(--muted); }
 .shape.unverifiable { color: var(--muted); }
 @media (max-width: 720px) { .profile-grid { grid-template-columns: 1fr; } }
+
+/* Phase 4: wardrobe, outfits, products, size charts, language, accessibility */
+.visually-hidden { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.skip-link { position: absolute; left: 12px; top: -64px; z-index: 20; padding: .7em 1em; border-radius: 10px; background: var(--brand); color: var(--on-brand); font-weight: 700; text-decoration: none; }
+.skip-link:focus { top: 10px; }
+#main:focus { outline: none; }
+.top-inner { gap: 14px; }
+.top-nav { display: flex; gap: 14px; margin-left: auto; }
+.top-nav a { color: var(--ink); font-weight: 600; text-decoration: none; padding: .3em .1em; border-bottom: 2px solid transparent; }
+.top-nav a:hover { border-bottom-color: var(--brand); }
+.lang select { font: inherit; padding: .35em .5em; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+@media (max-width: 560px) { .top-nav { display: none; } .top-inner { height: auto; min-height: 56px; flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; } .lang { margin-left: auto; } }
+
+.platform { margin-top: 36px; }
+.ptabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--line); margin: 14px 0 18px; }
+.ptabs [role="tab"] { font: inherit; font-weight: 700; padding: .65em 1em; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--muted); cursor: pointer; border-radius: 10px 10px 0 0; }
+.ptabs [role="tab"][aria-selected="true"] { color: var(--brand); border-bottom-color: var(--brand); background: var(--brand-soft); }
+[role="tabpanel"]:focus-visible { outline: 3px solid var(--brand); outline-offset: 4px; border-radius: 6px; }
+
+.field.wide { grid-column: 1 / -1; }
+.field textarea { font: inherit; font-weight: 400; padding: .6em .7em; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); resize: vertical; }
+fieldset.stages { border: 1px solid var(--line); border-radius: 10px; padding: .4em .9em .6em; margin: .6em 0; }
+fieldset.stages legend { font-size: .9rem; font-weight: 600; padding: 0 .4em; }
+.btn.small { padding: .4em .85em; font-size: .88rem; }
+details.manual { margin: 14px 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; }
+details.manual > summary { cursor: pointer; font-weight: 700; color: var(--brand); }
+
+.wd-list, .of-list { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 12px; }
+.wd-item, .of-item { display: grid; grid-template-columns: 88px 1fr; gap: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.of-item { grid-template-columns: 1fr; }
+.thumb { width: 88px; height: 112px; object-fit: cover; border-radius: 10px; background: var(--bg); }
+.thumb.none { display: grid; place-items: center; font-size: 2rem; color: var(--muted); border: 1px dashed var(--line); }
+.wd-body p { margin: .25em 0; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.row-actions .btn[aria-pressed="true"] { background: var(--brand-soft); }
+.suggest { font-size: .9rem; color: var(--ink); background: var(--brand-soft); border-radius: 10px; padding: .4em .7em; }
+.warn-line { color: var(--warn); background: var(--warn-soft); border-radius: 10px; padding: .4em .7em; font-size: .92rem; }
+.edit { margin-top: 8px; font-size: .9rem; }
+.edit summary { cursor: pointer; color: var(--brand); }
+.of-pieces { display: flex; flex-wrap: wrap; gap: 14px; }
+.of-pieces figure { margin: 0; text-align: center; max-width: 100px; font-size: .82rem; }
+.hint-list { margin: .3em 0 0; padding-left: 1.2em; color: var(--muted); font-size: .9rem; }
+.insights h3 { margin-top: 1.2em; }
+.insights ul, #cp-future ul, #cp-result ul { padding-left: 1.2em; }
+.status.ok { color: var(--ok); }
+.status.warn { color: var(--warn); }
+
+.table-scroll { overflow-x: auto; }
+.verify-table { border-collapse: collapse; margin: 10px 0; }
+.verify-table th { font-size: .82rem; color: var(--muted); text-align: left; padding: .3em .4em; }
+.verify-table td { padding: .2em .3em; }
+.verify-table input { font: inherit; padding: .35em .45em; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); min-width: 4.5em; }
+.verify-table input.check { border: 2px solid var(--warn); background: var(--warn-soft); }
+.field input[type="file"] { padding: .45em; }
+@media (max-width: 720px) { .wd-item { grid-template-columns: 64px 1fr; } .thumb { width: 64px; height: 84px; } }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
+/* Form controls get an edge that is at least 3:1 against the card (WCAG 1.4.11). The softer --line stays for decoration.
+   tests/contrast.test.js checks the colours. The warning border on a cell that needs checking keeps its own colour. */
+:is(.field, .inline-field, .rack-item, .profile-grid, .lang, .verify-table) :is(input:not([type="checkbox"], [type="radio"], .check), select, textarea) { border-color: var(--edge); }
