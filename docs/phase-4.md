@@ -27,6 +27,7 @@ Not built: rental and resale, retailer partner APIs, Shopify JSON endpoints (no 
 - **UK, US and EU labels are only approximate** (US = UK − 4, EU = UK + 28). India has no numeric conversion here, and the code says so instead of guessing.
 - **Nothing is stored before consent.** The wardrobe lives in memory until the shopper ticks the box. Only then is an IndexedDB database created. Unticking erases it. `localStorage` holds her language, the flag that she opted in, the size charts she added (published tables, not personal data), and, only if she ticks *Remember on this device* in the size planner (Phase 3), her measurement history.
 - **Outfit rendering is optional and costs credits.** One credit per piece that has a photo. "Add to the try-on rack" only adds to the rack; nothing is spent until she presses *Try it on*.
+- **Try it on runs one piece per press.** With several pieces on the rack it tries on only the one she added or picked last, so a press costs one credit however many pieces are on the rack (before this, it tried on every piece at once). Each piece she tries joins the comparison and ranking. A piece that already has a result is not run again, there is no automatic retry once several pieces are on the rack, and a saved sample still shows every piece because it costs nothing. With a single piece on the rack nothing changes: its shape check still retries once on its own, and the hint beside the button says so. `tryOnTarget` and `tryOnPlan` in `core/rack.js` make the choice and are tested, and `npm run smoke -- rack` checks in a real browser that three presses with four pieces on the rack send three try-on requests.
 - **The service worker keeps no personal data.** See *Offline* below.
 
 ## Product import: what protects it
@@ -65,16 +66,18 @@ The packs were drafted by an AI assistant. **They must be reviewed by native spe
 
 | Check | Result |
 |---|---|
-| `npm test` | 152 tests pass (70 from earlier phases, 82 new in Phase 4) |
+| `npm test` | 154 tests pass (70 from earlier phases, 84 new) |
 | Line coverage of `public/js/core` and `server` (Node's built-in coverage) | 97.9% lines, 85.1% branches, 95.3% functions. Browser-only modules (`ui/`, `lang.js`, `storage.js`, `sw.js`) are not in this figure. |
 | `npm run check` | every browser and server file parses; 154 element ids are unique; every id the scripts look up and every `for`, `aria-controls`, `aria-labelledby` and `#link` in the page resolves |
 | `tests/contrast.test.js` | text colours reach 4.5:1 and control edges and focus rings 3:1, in the light and the dark theme (WCAG 2.x formula on the colour variables) |
 | `tests/pwa.test.js` | the real `sw.js` runs in a sandbox with a fake cache and network: install, update, offline, slow network, no-store, API and upload requests ignored |
-| `npm run smoke` | a real headless Edge, driven over the DevTools protocol against a mock-mode server: 23 checks while online and 8 with the server stopped, no console errors |
+| `npm run smoke` | a real headless Edge, driven over the DevTools protocol against a mock-mode server: 23 checks while online, 19 for the rack (below) and 8 with the server stopped, no console errors |
 
 What the browser run shows: the page starts; the five tabs work and the arrow keys move between them; no database exists until the shopper agrees, and agreeing creates it; items are saved and come back after the browser reloads with the **server switched off**; switching saving off, then on, then deleting everything leaves no database, flag or list; Hindi and Bengali change the heading, tab title, tabs, placeholders, select options and `lang` attribute, and English comes back exactly; the service worker caches 55 files, none from `/api/` or `models/`; an API call fails offline instead of being answered from a cache.
 
-The browser run uses mock mode only. It never presses *Try it on*, so no credits are spent.
+The rack run puts four pieces on the rack and presses *Try it on* three times, picking a different piece before the second and third press. The page sent exactly three try-on requests, for the newest piece, the piece picked next and the one after, and a piece that already had a result could not be run again. It uses a stand-in for the body model, so it needs no photo of a person; that means it checks the page's own logic, not how well real pose detection works.
+
+The browser run uses mock mode only (the rack step refuses to start against a live server), so no credits are spent.
 
 ## Not verified
 

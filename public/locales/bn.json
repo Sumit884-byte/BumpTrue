@@ -36,7 +36,6 @@
   "Side-on, head to hips, arms clear. This stays in your browser and is checked before any credit is used. We measure relative bump protrusion, not centimetres.": "পাশ থেকে, মাথা থেকে হিপ পর্যন্ত, হাত আলাদা রেখে। এটি আপনার ব্রাউজারেই থাকে এবং কোনো ক্রেডিট খরচের আগে যাচাই করা হয়। আমরা বাম্পের আপেক্ষিক উঁচু ভাব মাপি, সেন্টিমিটারে নয়।",
   "Add a side-view photo": "পাশের ছবি যোগ করুন",
   "Your rack": "আপনার র‍্যাক",
-  "Add up to 4 product photos, ideally on a plain background. We try them all on and rank them by how well they kept your shape and how long they will fit.": "সর্বোচ্চ 4টি পণ্যের ছবি যোগ করুন, সাদামাটা পটভূমিতে হলে ভালো। আমরা সবগুলো পরিয়ে দেখি এবং কোনটি আপনার গড়ন কতটা ঠিক রেখেছে আর কতদিন গায়ে লাগবে, সেই অনুযায়ী সাজাই।",
   "Choose product photos": "পণ্যের ছবি বেছে নিন",
   "Prices are in": "দাম যে মুদ্রায়",
   "Try it on": "পরে দেখুন",
@@ -229,5 +228,16 @@
   "I bought this": "আমি এটি কিনেছি",
   "Nothing is spent until you press Try it on": "আপনি পরে দেখুন চাপার আগে কিছুই খরচ হয় না",
   "This product has no photo": "এই পণ্যের কোনো ছবি নেই",
-  "The rack is full or the picture could not be used.": "র‍্যাক ভর্তি, অথবা ছবিটি ব্যবহার করা যায়নি।"
+  "The rack is full or the picture could not be used.": "র‍্যাক ভর্তি, অথবা ছবিটি ব্যবহার করা যায়নি।",
+  "Add up to 4 product photos, ideally on a plain background. Try it on tries on one piece at a time, the one you added or picked last, and uses one credit each time. Pieces you have tried are ranked by how well they kept your shape and how long they will fit.": "সর্বোচ্চ 4টি পণ্যের ছবি যোগ করুন, সাদামাটা পটভূমিতে হলে ভালো। পরে দেখুন চাপলে একবারে একটি পোশাকই দেখা হয়, যেটি আপনি সবশেষে যোগ করেছেন বা বেছেছেন, আর প্রতিবার একটি ক্রেডিট লাগে। যে পোশাকগুলো দেখা হয়েছে সেগুলো সাজানো হয় কোনটি আপনার গড়ন কতটা ঠিক রেখেছে আর কতদিন গায়ে লাগবে, সেই অনুযায়ী।",
+  "Try on this one": "এটিই পরে দেখুন",
+  "Tries on only": "শুধু",
+  "and uses one try-on credit. The other pieces stay on the rack and cost nothing. If the shape check fails, you choose whether to spend another.": "কে পরে দেখা হবে এবং একটি ট্রাই-অন ক্রেডিট লাগবে। বাকি পোশাক র‍্যাকেই থাকবে, তাতে কিছু খরচ হবে না। গড়ন যাচাইয়ে ব্যর্থ হলে আরেকটি ক্রেডিট খরচ করবেন কি না, তা আপনি ঠিক করবেন।",
+  "has already been tried on, so there is no credit to spend. Pick another piece to try it on.": "ইতিমধ্যে পরে দেখা হয়ে গেছে, তাই খরচ করার মতো কোনো ক্রেডিট নেই। পরে দেখার জন্য অন্য একটি পোশাক বেছে নিন।",
+  "Working…": "কাজ চলছে…",
+  "Add a photo that passes the check.": "যে ছবি যাচাই পাস করে সেটি যোগ করুন।",
+  "Add a garment photo.": "পোশাকের একটি ছবি যোগ করুন।",
+  "Connecting to the try-on server…": "ট্রাই-অন সার্ভারের সঙ্গে সংযোগ হচ্ছে…",
+  "Uses one try-on credit. If the shape check fails we try once more.": "একটি ট্রাই-অন ক্রেডিট লাগে। গড়ন যাচাইয়ে ব্যর্থ হলে আমরা আরেকবার চেষ্টা করি।",
+  "Rendering is optional. In step 2, Try it on tries one piece at a time, and each one uses one credit.": "রেন্ডার করা ঐচ্ছিক। ধাপ 2-এ পরে দেখুন একবারে একটি পোশাক দেখে, আর প্রতিটির জন্য একটি ক্রেডিট লাগে।"
 }

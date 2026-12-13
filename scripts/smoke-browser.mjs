@@ -4,23 +4,37 @@
 //
 //   1. Start the server in mock mode:   node server.js          (no .env, so no credits can be spent)
 //   2. node scripts/smoke-browser.mjs online  http://localhost:3000
-//   3. Stop the server.
-//   4. node scripts/smoke-browser.mjs offline http://localhost:3000
+//   3. node scripts/smoke-browser.mjs rack    http://localhost:3000
+//   4. Stop the server.
+//   5. node scripts/smoke-browser.mjs offline http://localhost:3000
 //
-// `online` starts from an empty browser profile. `offline` reuses that profile, so it shows what a returning
-// visitor gets with no server: the app from the service worker's saved copy, the saved language and the saved wardrobe.
+// `online` and `rack` start from an empty browser profile. `offline` reuses the profile `online` left, so it shows
+// what a returning visitor gets with no server: the app from the service worker's saved copy, the saved language
+// and the saved wardrobe.
+// `rack` puts four pieces on the rack, presses Try it on three times and counts the try-on requests the page makes
+// (it must be three, one per press). It stands in for the body model, so it needs no photo of a person, and it
+// refuses to run unless the server is in mock mode, because it does press Try it on.
 // Settings: BROWSER (path to msedge/chrome), SMOKE_PROFILE (profile folder), CDP_PORT (default 9333).
-// It never presses "Try it on" and never calls the try-on API. Exit code 1 if any check fails.
+// `online` and `offline` never press Try it on and never call the try-on API. Exit code 1 if any check fails.
 import { spawn } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
 import { setTimeout as sleep } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 const [, , phase, base = 'http://localhost:3000'] = process.argv;
-if (!['online', 'offline'].includes(phase)) {
-  console.error('usage: node scripts/smoke-browser.mjs online|offline [baseUrl]');
+if (!['online', 'offline', 'rack'].includes(phase)) {
+  console.error('usage: node scripts/smoke-browser.mjs online|rack|offline [baseUrl]');
   process.exit(2);
+}
+if (phase === 'rack') {
+  // This phase presses Try it on. Only a mock-mode server may be used, so no credit can be spent.
+  const status = await fetch(`${base}/api/status`).then((r) => r.json()).catch(() => null);
+  if (!status || status.mode !== 'mock') {
+    console.error(`The rack check presses Try it on, so it only runs against a server in mock mode. ${base} answered mode "${status?.mode ?? 'none'}". Start the server without CLOTHSY_API_KEY.`);
+    process.exit(2);
+  }
 }
 
 const CANDIDATES = [
@@ -37,8 +51,9 @@ const browser = CANDIDATES.find((p) => existsSync(p));
 if (!browser) { console.error('No Edge or Chrome found. Set BROWSER to its path.'); process.exit(2); }
 
 const PORT = Number(process.env.CDP_PORT || 9333);
-const profile = process.env.SMOKE_PROFILE || path.join(os.tmpdir(), 'bumptrue-smoke-profile');
-if (phase === 'online') rmSync(profile, { recursive: true, force: true });
+// `rack` has its own profile, so it does not wipe what `online` saved for `offline` to find.
+const profile = process.env.SMOKE_PROFILE || path.join(os.tmpdir(), phase === 'rack' ? 'bumptrue-smoke-rack-profile' : 'bumptrue-smoke-profile');
+if (phase !== 'offline') rmSync(profile, { recursive: true, force: true });
 
 const results = [];
 const log = (...a) => console.log(...a);
@@ -226,6 +241,183 @@ async function offline() {
   check('Delete my wardrobe empties the list, the database, the flag and the checkbox', after.cards === 0 && !after.database && after.flag === null && after.consent === false, tryText(after));
 }
 
+// ---------- rack: one press runs one piece, so it makes one try-on request ----------
+
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = (buf) => {
+  let c = 0xffffffff;
+  for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+function pngChunk(type, data) {
+  const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+  const out = Buffer.alloc(body.length + 8);
+  out.writeUInt32BE(data.length, 0);
+  body.copy(out, 4);
+  out.writeUInt32BE(crc32(body), body.length + 4);
+  return out;
+}
+// A small RGB picture made here, so the test needs no photo of anyone. pixel(x, y) returns [r, g, b].
+function png(width, height, pixel) {
+  const row = width * 3 + 1;
+  const raw = Buffer.alloc(row * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) raw.set(pixel(x, y), y * row + 1 + x * 3);
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head[8] = 8; // bit depth
+  head[9] = 2; // RGB
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', head), pngChunk('IDAT', deflateSync(raw)), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
+// Runs before the page's own scripts. It records the title of every try-on request the page makes, and defines a
+// stand-in for the body model: the same pose and outline for any picture, built like the ones in tests/shape.test.js.
+const STAND_IN = `(() => {
+  globalThis.__tryonCalls = [];
+  const realFetch = globalThis.fetch.bind(globalThis);
+  globalThis.fetch = (input, init) => {
+    try {
+      const url = typeof input === 'string' ? input : input.url;
+      if (/(^|\\/)api\\/tryon(\\?|$)/.test(url) && init && init.method === 'POST') globalThis.__tryonCalls.push(JSON.parse(init.body).title);
+    } catch { /* not a try-on call */ }
+    return realFetch(input, init);
+  };
+  const point = (x, y) => ({ x: x / 1000, y: y / 1500, z: 0, visibility: 0.99 });
+  globalThis.__standIn = async (canvas) => {
+    const lm = Array.from({ length: 33 }, () => point(500, 200));
+    const at = { 0: [500, 150], 11: [420, 350], 12: [580, 350], 13: [380, 500], 14: [620, 500], 15: [300, 650], 16: [700, 650], 23: [450, 700], 24: [550, 700], 25: [455, 1000], 26: [545, 1000], 27: [455, 1350], 28: [545, 1350] };
+    for (const [i, [x, y]] of Object.entries(at)) lm[i] = point(x, y);
+    const mw = 400;
+    const mh = 600;
+    const data = new Float32Array(mw * mh);
+    const shoulderY = 140;
+    const hipY = 280;
+    for (let y = shoulderY - 10; y < hipY + 40; y++) {
+      const f = (y - shoulderY) / (hipY - shoulderY);
+      const w = f >= 0.6 && f <= 0.95 ? 90 : f > 0.95 ? 77 : 64;
+      const left = Math.round(200 - w / 2);
+      for (let x = left; x < left + w; x++) data[y * mw + x] = 1;
+    }
+    const W = canvas.width;
+    const H = canvas.height;
+    return { width: W, height: H, raw: [lm], poses: [lm.map((p) => ({ x: p.x * W, y: p.y * H, z: 0, visibility: p.visibility }))], masks: [{ width: mw, height: mh, data }] };
+  };
+})();`;
+
+// Serves vision.js with two hooks added, so the page uses the stand-in instead of downloading the body model.
+async function patchVision(requestId) {
+  try {
+    const { body, base64Encoded } = await send('Fetch.getResponseBody', { requestId });
+    let src = base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body;
+    const hooks = [
+      ['export function loadBodyModel() {', 'if (globalThis.__standIn) return Promise.resolve(null);'],
+      ['export async function analyze(canvas) {', 'if (globalThis.__standIn) return globalThis.__standIn(canvas);'],
+    ];
+    for (const [head, add] of hooks) {
+      if (!src.includes(head)) throw new Error(`vision.js no longer contains "${head}", so the stand-in needs updating`);
+      src = src.replace(head, `${head}\n  ${add}`);
+    }
+    await send('Fetch.fulfillRequest', {
+      requestId,
+      responseCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'text/javascript; charset=utf-8' }, { name: 'Cache-Control', value: 'no-store' }],
+      body: Buffer.from(src, 'utf8').toString('base64'),
+    });
+  } catch (err) {
+    problems.push(`stand-in: ${err.message}`);
+    await send('Fetch.continueRequest', { requestId }).catch(() => {});
+  }
+}
+
+async function rack() {
+  const dir = path.join(os.tmpdir(), 'bumptrue-smoke-pieces');
+  mkdirSync(dir, { recursive: true });
+  const noise = (x, y) => ((x * 73856093) ^ (y * 19349663)) & 31;
+  const person = path.join(dir, 'person.png');
+  writeFileSync(person, png(480, 720, (x, y) => [170 + noise(x, y), 165 + noise(y, x), 160 + noise(x, x + y)]));
+  const pieces = [['dress-one', [190, 60, 90]], ['dress-two', [40, 80, 160]], ['dress-three', [30, 130, 90]], ['dress-four', [200, 150, 30]]];
+  const files = pieces.map(([name, [r, g, b]]) => {
+    const file = path.join(dir, `${name}.png`);
+    writeFileSync(file, png(240, 320, (x, y) => { const n = noise(x, y); return [Math.min(255, r + n), Math.min(255, g + n), Math.min(255, b + n)]; }));
+    return file;
+  });
+
+  await send('Network.setBypassServiceWorker', { bypass: true });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: STAND_IN });
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*/js/vision.js*', requestStage: 'Response' }] });
+  listeners.push((m) => { if (m.method === 'Fetch.requestPaused') patchVision(m.params.requestId); });
+  await send('DOM.enable');
+
+  await open(`${base}/`);
+  await waitFor(`!!document.querySelector('#consent-go')`, 10000);
+  await ev(`document.querySelector('#c-adult').click(); document.querySelector('#c-photo').click(); document.querySelector('#consent-go').click(); 1`);
+  await waitFor(`!document.querySelector('#app').hidden`, 5000);
+  const { root } = await send('DOM.getDocument', { depth: 0 });
+  const attach = async (selector, paths) => {
+    const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector });
+    await send('DOM.setFileInputFiles', { nodeId, files: paths });
+  };
+
+  await attach('#person-file', [person]);
+  const photoPassed = await waitFor(`document.querySelectorAll('#photo-checks li').length > 0 && !document.querySelector('#photo-checks li.block')`, 15000);
+  check('the photo check passes with the stand-in body model', photoPassed, tryText(await ev(`[...document.querySelectorAll('#photo-checks li')].map((l) => l.textContent)`)));
+
+  await attach('#garment-file', files);
+  await waitFor(`document.querySelectorAll('#rack-list > li.rack-item').length === 4`, 15000);
+  await sleep(1500); // the pieces are classified in a worker, and the list is drawn again when that finishes
+  const calls = () => ev('__tryonCalls');
+  const picks = () => ev(`[...document.querySelectorAll('input[name="tryon-piece"]')].map((r) => r.checked)`);
+  const hint = () => ev(`document.querySelector('#tryon-hint').textContent.replace(/\\s+/g, ' ')`);
+  const cards = () => ev(`document.querySelectorAll('#rack-results > li.rack-card').length`);
+  const goDisabled = () => ev(`document.querySelector('#tryon-go').disabled`);
+  check('four pieces are on the rack and nothing has been sent yet', (await ev(`document.querySelectorAll('#rack-list > li.rack-item').length`)) === 4 && (await calls()).length === 0);
+  check('the newest piece is the one picked for Try it on', JSON.stringify(await picks()) === '[false,false,false,true]', JSON.stringify(await picks()));
+  check('the hint names that piece and says one credit', /^Tries on only dress four and uses one try-on credit\./.test(await hint()), (await hint()).slice(0, 90));
+  check('Try it on is ready', (await goDisabled()) === false);
+
+  // One press, one piece.
+  const press = async (sent, shown) => {
+    await ev(`document.querySelector('#tryon-go').click(); 1`);
+    return waitFor(`__tryonCalls.length === ${sent} && document.querySelector('#progress').hidden && document.querySelectorAll('#rack-results > li.rack-card').length === ${shown} && !document.querySelector('#rack-results .spinner')`, 30000);
+  };
+  check('the first press finishes', await press(1, 1), tryText(await calls()));
+  check('four pieces on the rack, one try-on request, for the newest piece', JSON.stringify(await calls()) === '["dress four"]', tryText(await calls()));
+  check('that piece cannot be run again by accident', (await goDisabled()) === true && /^dress four has already been tried on, so there is no credit to spend/.test(await hint()), (await hint()).slice(0, 90));
+  check('one result is not ranked or called best', (await ev(`document.querySelector('#rack-tools').hidden`)) === true && !(await ev(`document.querySelector('#rack-results').textContent.includes('Best pick')`)));
+
+  await ev(`document.querySelectorAll('input[name="tryon-piece"]')[1].click(); 1`);
+  check('picking another piece changes what the hint says and marks it', /^Tries on only dress two and uses one try-on credit\./.test(await hint()) && JSON.stringify(await ev(`[...document.querySelectorAll('#rack-list > li.rack-item')].map((l) => l.classList.contains('selected'))`)) === '[false,true,false,false]', (await hint()).slice(0, 60));
+  check('the second press finishes', await press(2, 2), tryText(await calls()));
+  check('the second request was for the piece she picked', JSON.stringify(await calls()) === '["dress four","dress two"]', tryText(await calls()));
+  check('two results are ranked and can be compared', (await ev(`document.querySelector('#rack-tools').hidden`)) === false && (await ev(`document.querySelector('#rack-results').textContent`)).includes('1. '));
+
+  await ev(`document.querySelector('#tryon-go').click(); 1`);
+  await sleep(800);
+  check('pressing Try it on for a piece that is already done sends nothing', (await calls()).length === 2, tryText(await calls()));
+
+  await ev(`document.querySelectorAll('#rack-list .rack-remove')[1].click(); 1`); // dress two
+  await sleep(500);
+  check('removing a piece removes its result, and the pick falls back to the newest piece', (await cards()) === 1 && JSON.stringify(await picks()) === '[false,false,true]' && /^dress four has already been tried on/.test(await hint()), `${await cards()} result, ${await hint()}`.slice(0, 120));
+
+  await ev(`document.querySelectorAll('input[name="tryon-piece"]')[0].click(); 1`); // dress one
+  check('the third press finishes', await press(3, 2), tryText(await calls()));
+  check('three presses made three requests, with four pieces on the rack', JSON.stringify(await calls()) === '["dress four","dress two","dress one"]', tryText(await calls()));
+
+  // With one piece left the full single-piece view is used, and it still works.
+  await ev(`document.querySelectorAll('#rack-list .rack-remove')[1].click(); 1`); // dress three
+  await sleep(300);
+  await ev(`document.querySelectorAll('#rack-list .rack-remove')[1].click(); 1`); // dress four
+  await sleep(500);
+  check('one piece left: no pick buttons, and Try it on is ready again', (await ev(`document.querySelectorAll('input[name="tryon-piece"]').length`)) === 0 && (await goDisabled()) === false);
+  await ev(`document.querySelector('#tryon-go').click(); 1`);
+  const single = await waitFor(`__tryonCalls.length === 4 && document.querySelector('#progress').hidden && !document.querySelector('#verdict').hidden`, 30000);
+  check('with one piece the detailed single view still appears, from one request', single && (await calls()).length === 4 && /shape was kept/i.test(await ev(`document.querySelector('#verdict').textContent`)), tryText(await ev(`document.querySelector('#verdict').textContent`)));
+}
+
 try {
   const page = (await json('/json/list')).find((t) => t.type === 'page');
   ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -245,7 +437,9 @@ try {
     listeners.forEach((fn) => fn(m));
   };
   for (const domain of ['Runtime', 'Page', 'Log', 'Network']) await send(`${domain}.enable`);
-  if (phase === 'online') await online(); else await offline();
+  if (phase === 'online') await online();
+  else if (phase === 'rack') await rack();
+  else await offline();
 
   // With the server off, the page's own start-up call to /api/status is refused. That is expected, so it is not counted.
   const unexpected = problems.filter((p) => !(phase === 'offline' && /ERR_CONNECTION_REFUSED/.test(p)));
@@ -260,6 +454,7 @@ try {
 } finally {
   await sleep(500);
   child.kill();
-  try { if (phase === 'offline') rmSync(profile, { recursive: true, force: true }); } catch { /* the browser may still hold files */ }
+  try { if (phase !== 'online') rmSync(profile, { recursive: true, force: true }); } catch { /* the browser may still hold files */ }
+  try { rmSync(path.join(os.tmpdir(), 'bumptrue-smoke-pieces'), { recursive: true, force: true }); } catch { /* nothing to remove */ }
   process.exit(results.length && results.every(Boolean) ? 0 : 1);
 }

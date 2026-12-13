@@ -36,7 +36,6 @@
   "Side-on, head to hips, arms clear. This stays in your browser and is checked before any credit is used. We measure relative bump protrusion, not centimetres.": "बग़ल से, सिर से कूल्हों तक, बाँहें अलग रखें। यह आपके ब्राउज़र में ही रहती है और कोई क्रेडिट खर्च होने से पहले जाँची जाती है। हम बंप का सापेक्ष उभार मापते हैं, सेंटीमीटर में नहीं।",
   "Add a side-view photo": "साइड व्यू फ़ोटो जोड़ें",
   "Your rack": "आपका रैक",
-  "Add up to 4 product photos, ideally on a plain background. We try them all on and rank them by how well they kept your shape and how long they will fit.": "4 तक प्रोडक्ट फ़ोटो जोड़ें, बेहतर होगा कि सादी पृष्ठभूमि पर हों। हम सबको आज़माते हैं और इस आधार पर क्रम देते हैं कि किसने आपकी बनावट कितनी अच्छी तरह बनाए रखी और कितने समय तक वह फ़िट रहेगा।",
   "Choose product photos": "प्रोडक्ट फ़ोटो चुनें",
   "Prices are in": "कीमतें इस मुद्रा में हैं",
   "Try it on": "आज़माएँ",
@@ -229,5 +228,16 @@
   "I bought this": "मैंने यह ख़रीद लिया",
   "Nothing is spent until you press Try it on": "जब तक आप आज़माएँ नहीं दबाते, कुछ भी खर्च नहीं होता",
   "This product has no photo": "इस प्रोडक्ट की कोई फ़ोटो नहीं है",
-  "The rack is full or the picture could not be used.": "रैक भर चुका है या तस्वीर इस्तेमाल नहीं की जा सकी।"
+  "The rack is full or the picture could not be used.": "रैक भर चुका है या तस्वीर इस्तेमाल नहीं की जा सकी।",
+  "Add up to 4 product photos, ideally on a plain background. Try it on tries on one piece at a time, the one you added or picked last, and uses one credit each time. Pieces you have tried are ranked by how well they kept your shape and how long they will fit.": "4 तक प्रोडक्ट फ़ोटो जोड़ें, बेहतर होगा कि सादी पृष्ठभूमि पर हों। आज़माएँ दबाने पर एक बार में एक ही कपड़ा आज़माया जाता है, वही जो आपने आख़िर में जोड़ा या चुना, और हर बार एक क्रेडिट लगता है। जिन कपड़ों को आज़माया जा चुका है, उन्हें इस आधार पर क्रम दिया जाता है कि किसने आपकी बनावट कितनी अच्छी तरह बनाए रखी और कितने समय तक वह फ़िट रहेगा।",
+  "Try on this one": "यही आज़माएँ",
+  "Tries on only": "सिर्फ़",
+  "and uses one try-on credit. The other pieces stay on the rack and cost nothing. If the shape check fails, you choose whether to spend another.": "को आज़माया जाएगा और एक ट्राई-ऑन क्रेडिट लगेगा। बाकी कपड़े रैक पर रहेंगे और उन पर कुछ खर्च नहीं होगा। अगर बनावट की जाँच विफल हो, तो एक और क्रेडिट खर्च करना है या नहीं, यह आप तय करते हैं।",
+  "has already been tried on, so there is no credit to spend. Pick another piece to try it on.": "को पहले ही आज़माया जा चुका है, इसलिए खर्च करने के लिए कोई क्रेडिट नहीं है। आज़माने के लिए कोई दूसरा कपड़ा चुनें।",
+  "Working…": "काम चल रहा है…",
+  "Add a photo that passes the check.": "ऐसी फ़ोटो जोड़ें जो जाँच में पास हो।",
+  "Add a garment photo.": "कपड़े की फ़ोटो जोड़ें।",
+  "Connecting to the try-on server…": "ट्राई-ऑन सर्वर से जुड़ रहे हैं…",
+  "Uses one try-on credit. If the shape check fails we try once more.": "एक ट्राई-ऑन क्रेडिट लगता है। अगर बनावट की जाँच विफल हो, तो हम एक बार फिर कोशिश करते हैं।",
+  "Rendering is optional. In step 2, Try it on tries one piece at a time, and each one uses one credit.": "रेंडर करना वैकल्पिक है। चरण 2 में आज़माएँ एक बार में एक कपड़ा आज़माता है, और हर एक पर एक क्रेडिट लगता है।"
 }

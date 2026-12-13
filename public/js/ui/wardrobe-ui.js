@@ -222,10 +222,15 @@ export function initWardrobe(ctx) {
           announce('Outfit saved to your history and wear counts updated.');
           render();
         }, { disabled: !allOwned, title: allOwned ? '' : 'Some pieces are not yours yet' }),
-        button(credits ? `Add to the try-on rack (${plural(credits, 'credit')} to render)` : 'No photos to try on', async () => {
-          const added = (await Promise.all(withPhotos.slice(0, room).map((p) => ctx.addToRack({ dataUrl: p.photo, title: p.name, category: p.category, price: p.price, profile: p.profile })))).filter(Boolean);
-          announce(`${plural(added.length, 'piece')} added to the try-on rack. Nothing is spent until you press Try it on.`);
-        }, { disabled: !credits || room === 0, title: 'Rendering is optional. It uses one credit per piece when you press Try it on in step 2.' })));
+        button(credits ? `Add to the try-on rack (${plural(credits, 'credit')} to render all)` : 'No photos to try on', async () => {
+          // Added in order, so the last piece of the outfit is the one Try it on runs for first.
+          const added = [];
+          for (const p of withPhotos.slice(0, room)) {
+            const piece = await ctx.addToRack({ dataUrl: p.photo, title: p.name, category: p.category, price: p.price, profile: p.profile });
+            if (piece) added.push(piece);
+          }
+          announce(`${plural(added.length, 'piece')} added to the try-on rack. Nothing is spent until you press Try it on, and that tries on one piece at a time.`);
+        }, { disabled: !credits || room === 0, title: 'Rendering is optional. In step 2, Try it on tries one piece at a time, and each one uses one credit.' })));
   }
 
   $('#of-form').addEventListener('submit', (e) => {

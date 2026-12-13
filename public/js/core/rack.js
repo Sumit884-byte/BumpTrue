@@ -2,6 +2,29 @@
 
 export const MAX_RACK = 4;
 
+/**
+ * Which piece Try it on runs for. Exactly one, so a press never costs more than one credit: the piece
+ * she picked last, or the newest one on the rack if she has not picked, or if the pick was removed.
+ */
+export function tryOnTarget(rack, selected) {
+  if (!rack?.length) return null;
+  return rack.includes(selected) ? selected : rack[rack.length - 1];
+}
+
+/**
+ * What pressing Try it on would do. `tried` is the list of pieces already tried on, each { garment, error }.
+ * A piece that already has a result is not run again (it would only come back from the cache), and a piece
+ * whose try-on failed to finish can be run again.
+ * Returns { target, credits, blocked } where `credits` is at most 1 and `blocked` is null, 'empty' or 'already-tried'.
+ */
+export function tryOnPlan({ rack, selected, tried = [] }) {
+  const target = tryOnTarget(rack, selected);
+  if (!target) return { target: null, credits: 0, blocked: 'empty' };
+  const done = tried.find((t) => t.garment === target);
+  if (done && !done.error) return { target, credits: 0, blocked: 'already-tried' };
+  return { target, credits: 1, blocked: null };
+}
+
 const SHAPE_ORDER = { pass: 0, warn: 1, unverifiable: 2, fail: 3, error: 4 };
 const FIDELITY_ORDER = { pass: 0, warn: 1, unverifiable: 2, fail: 3 };
 const fidelityRank = (item) => (item.fidelity ? (FIDELITY_ORDER[item.fidelity.verdict] ?? 2) : 0);
