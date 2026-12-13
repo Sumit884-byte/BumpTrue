@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { rankRack, fitOutlook } from '../public/js/core/rack.js';
+import { rankRack, fitOutlook, tryOnTarget, tryOnPlan, MAX_RACK } from '../public/js/core/rack.js';
 import { planSizes } from '../public/js/core/sizes.js';
 import { createLimiter } from '../server/limiter.js';
 
@@ -49,4 +49,33 @@ test('limiter: calls over the limit wait for the window, in order', async () => 
   await Promise.all([0, 1, 2, 3, 4].map((i) => take().then(() => at.push([i, clock]))));
   assert.deepEqual(at.map(([i]) => i), [0, 1, 2, 3, 4]);
   assert.equal(clock, 2000); // five calls at two per second need two waits
+});
+
+// ---------- Try it on runs one piece, so one press costs one credit ----------
+
+const pieces = (n) => Array.from({ length: n }, (_, i) => ({ title: `Dress ${i + 1}` }));
+
+test('Try it on targets the piece picked last, or the newest one, and never more than one', () => {
+  const rack = pieces(4);
+  assert.equal(tryOnTarget(rack, undefined), rack[3], 'nothing picked: the newest piece');
+  assert.equal(tryOnTarget(rack, rack[1]), rack[1], 'a picked piece wins');
+  assert.equal(tryOnTarget(rack, { title: 'removed' }), rack[3], 'a pick that is no longer on the rack falls back to the newest');
+  assert.equal(tryOnTarget([], rack[0]), null);
+  assert.equal(tryOnTarget(undefined, undefined), null);
+  for (let n = 1; n <= MAX_RACK; n++) {
+    const plan = tryOnPlan({ rack: pieces(n), selected: null });
+    assert.equal(plan.credits, 1, `${n} pieces on the rack`);
+    assert.ok(plan.target && !Array.isArray(plan.target), 'a single piece, never a list');
+  }
+});
+
+test('a piece that already has a result is not run again, and one that failed to finish can be', () => {
+  const rack = pieces(3);
+  assert.deepEqual(tryOnPlan({ rack: [], selected: null }), { target: null, credits: 0, blocked: 'empty' });
+  assert.deepEqual(tryOnPlan({ rack, selected: rack[0], tried: [{ garment: rack[0] }] }), { target: rack[0], credits: 0, blocked: 'already-tried' });
+  assert.deepEqual(tryOnPlan({ rack, selected: rack[0], tried: [{ garment: rack[0], error: 'Try-on failed (502).' }] }), { target: rack[0], credits: 1, blocked: null });
+  // Another piece's result does not block this one.
+  assert.deepEqual(tryOnPlan({ rack, selected: rack[1], tried: [{ garment: rack[0] }] }), { target: rack[1], credits: 1, blocked: null });
+  // Picking the newest after trying the others still costs exactly one credit.
+  assert.equal(tryOnPlan({ rack, selected: null, tried: [{ garment: rack[0] }, { garment: rack[1] }] }).credits, 1);
 });

@@ -372,3 +372,8 @@ details.manual > summary { cursor: pointer; font-weight: 700; color: var(--brand
 /* Form controls get an edge that is at least 3:1 against the card (WCAG 1.4.11). The softer --line stays for decoration.
    tests/contrast.test.js checks the colours. The warning border on a cell that needs checking keeps its own colour. */
 :is(.field, .inline-field, .rack-item, .profile-grid, .lang, .verify-table) :is(input:not([type="checkbox"], [type="radio"], .check), select, textarea) { border-color: var(--edge); }
+
+/* With several pieces on the rack, the one Try it on will run for is marked and can be changed. */
+.rack-item.selected { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
+.rack-pick { grid-column: 1 / -1; display: flex; align-items: center; gap: .5em; font-size: .9rem; font-weight: 600; cursor: pointer; }
+.rack-pick input { width: 1.1em; height: 1.1em; accent-color: var(--brand); margin: 0; }

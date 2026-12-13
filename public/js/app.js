@@ -11,7 +11,7 @@ import { compareGarmentFidelity, fidelityLabel } from './core/garment.js';
 import { analyzeFabric, fabricLabel, normalizeProfile } from './core/fabric.js';
 import { buildGrowthModel, describeGrowthModel } from './core/personalization.js';
 import { planSizes } from './core/sizes.js';
-import { rankRack, explainBest, PRIORITIES, MAX_RACK } from './core/rack.js';
+import { rankRack, explainBest, tryOnTarget, tryOnPlan, PRIORITIES, MAX_RACK } from './core/rack.js';
 import { fitSegments, roomAt, usableWeeks } from './core/timeline.js';
 import { costPerWear, bestBasket, money, CURRENCIES } from './core/cost.js';
 import { slimWarp } from './sim.js';
@@ -46,7 +46,8 @@ const state = {
   side: null, // { canvas, analysis, profile }, browser-only
   sideResult: null, // optional local test result
   rack: [], // [{ dataUrl, title, type, stretch, price, perWeek, profile, classification, features, sample? }]
-  results: null, // rack results, kept so the ranking updates when her measurements change
+  selected: null, // the rack piece Try it on runs for: the one she added or picked last (see tryOnTarget)
+  results: null, // pieces tried so far with several on the rack, kept so the ranking updates as she tries more or changes her measurements
   single: null, // { garment, run } after a one-piece try-on
   sample: null, // set while a saved sample run is shown
   chart: null,
@@ -123,6 +124,7 @@ function renderChecks(list, checks) {
 
 async function onPersonFile(file) {
   state.person = null;
+  forgetResults(); // earlier previews were made on the old photo, so they cannot be compared with new ones
   updateTryButton();
   const list = $('#photo-checks');
   list.replaceChildren();
@@ -243,6 +245,7 @@ function pushRackEntry(canvas, title, known = {}) {
     typeConfirmed: confirmed,
   };
   state.rack.push(entry);
+  state.selected = entry; // the newest piece is the one Try it on will run for, until she picks another
   // Local classification and feature extraction. No image leaves the browser
   // for this step, and the shopper can always override the suggestion.
   entry.featuresPromise = analyzeGarmentImage(canvas, { type: entry.type })
@@ -342,18 +345,32 @@ function renderRackList() {
     i.addEventListener('input', () => { onChange(i.value); renderPlan(); });
     return el('label', { class: 'mini' }, label, i);
   };
+  // With several pieces on the rack she picks the one Try it on will run for. One piece needs no choice.
+  const several = state.rack.length > 1;
+  const chosen = selectedPiece();
+  const rows = [];
+  const markChosen = () => rows.forEach(([piece, row]) => row.classList.toggle('selected', piece === selectedPiece()));
   $('#rack-list').replaceChildren(...state.rack.map((g) => {
     const name = el('input', { type: 'text', maxlength: '120', 'aria-label': 'Garment name', placeholder: 'Garment name' });
     name.value = g.title;
-    name.addEventListener('input', () => { g.title = name.value; renderPlan(); });
+    const pick = several ? el('input', { type: 'radio', name: 'tryon-piece' }) : null;
+    const relabel = () => pick?.setAttribute('aria-label', `Try on ${garmentName(g)}`);
+    if (pick) {
+      pick.checked = g === chosen;
+      relabel();
+      pick.addEventListener('change', () => { state.selected = g; markChosen(); updateTryButton(); });
+    }
+    name.addEventListener('input', () => { g.title = name.value; relabel(); renderPlan(); updateTryButton(); });
     const remove = el('button', { type: 'button', class: 'rack-remove', 'aria-label': `Remove ${garmentName(g)}` }, 'Remove');
     remove.addEventListener('click', () => {
       state.rack = state.rack.filter((x) => x !== g);
+      forgetPiece(g);
       renderRackList();
     });
-    return el('li', { class: 'rack-item' },
+    const row = el('li', { class: `rack-item${several && g === chosen ? ' selected' : ''}` },
       el('img', { src: g.dataUrl, alt: '' }),
       el('div', { class: 'fields' }, el('div', { class: 'name-row' }, name, remove),
+        pick ? el('label', { class: 'rack-pick' }, pick, ' Try on this one') : '',
         select('Garment type', TYPE_LABEL, g.type, (v) => { g.type = v; g.typeConfirmed = true; }),
         select('Fabric', STRETCH_LABEL, g.stretch, (v) => {
           g.stretch = v;
@@ -367,6 +384,8 @@ function renderRackList() {
             : `Local estimate: ${TYPE_LABEL[g.classification.type]} (${Math.round(g.classification.confidence * 100)}% confidence). Change it if it is wrong.`)
           : '',
         profileDetails(g)));
+    rows.push([g, row]);
+    return row;
   }));
   $('#currency-wrap').hidden = !state.rack.length;
   $('#garment-file').closest('.drop').hidden = state.rack.length >= MAX_RACK;
@@ -377,16 +396,32 @@ function renderRackList() {
 
 const garmentName = (g) => g.title.trim() || 'Maternity garment';
 
+// Try it on runs for one piece only, so a press costs one credit however many pieces are on the rack.
+const selectedPiece = () => tryOnTarget(state.rack, state.selected);
+const tryOnNow = () => tryOnPlan({
+  rack: state.rack,
+  selected: state.selected,
+  tried: state.rack.length > 1 ? state.results?.items ?? [] : [], // one piece on the rack is shown in full and may be run again from the cache
+});
+
+// Short sentences with the piece's name between them, so each fixed part can be translated.
+function showHint(...parts) {
+  $('#tryon-hint').replaceChildren(...parts.map((p) => (p.name ? el('b', {}, p.name) : p)));
+}
+
 function updateTryButton() {
   const n = state.rack.length;
-  const ready = state.status && state.person && n && !state.busy;
+  const plan = tryOnNow();
+  const ready = state.status && state.person && plan.target && !plan.blocked && !state.busy;
   $('#tryon-go').disabled = !ready;
-  $('#tryon-go').textContent = n > 1 ? `Try on all ${n}` : 'Try it on';
-  $('#tryon-hint').textContent = state.busy ? 'Working…'
-    : !state.person ? 'Add a photo that passes the check.'
-      : !n ? 'Add a garment photo.'
-        : !state.status ? 'Connecting to the try-on server…'
-          : n > 1 ? `Uses ${n} try-on credits, one per piece.` : 'Uses one try-on credit. If the shape check fails we try once more.';
+  $('#tryon-go').textContent = 'Try it on';
+  if (state.busy) showHint('Working…');
+  else if (!state.person) showHint('Add a photo that passes the check.');
+  else if (!n) showHint('Add a garment photo.');
+  else if (!state.status) showHint('Connecting to the try-on server…');
+  else if (n === 1) showHint('Uses one try-on credit. If the shape check fails we try once more.');
+  else if (plan.blocked === 'already-tried') showHint({ name: garmentName(plan.target) }, ' has already been tried on, so there is no credit to spend. Pick another piece to try it on.');
+  else showHint('Tries on only ', { name: garmentName(plan.target) }, ' and uses one try-on credit. The other pieces stay on the rack and cost nothing. If the shape check fails, you choose whether to spend another.');
 }
 
 // ---------- Try-on + shape check ----------
@@ -493,28 +528,60 @@ function startProgress(text) {
 }
 function stopProgress() { clearInterval(timerHandle); $('#progress').hidden = true; }
 
-function clearResults() {
-  $('#step-result').hidden = false;
-  for (const id of ['#verdict', '#viewer', '#shape-checks', '#attempt-log', '#rack-results', '#verification', '#fidelity']) $(id).replaceChildren();
+// Empties the result area. `keepComparison` leaves the cards of pieces already tried, because with several
+// pieces on the rack each Try it on adds one piece to them.
+function resetResults({ keepComparison = false } = {}) {
+  for (const id of ['#verdict', '#viewer', '#shape-checks', '#attempt-log', '#verification', '#fidelity']) $(id).replaceChildren();
   $('#verdict').hidden = true;
   for (const id of ['#shape-notes', '#timing', '#rack-summary']) $(id).textContent = '';
-  state.results = null;
   state.single = null;
-  $('#rack-tools').hidden = true;
-  $('#budget').hidden = true;
-  $('#step-report').hidden = true;
+  if (!keepComparison) {
+    state.results = null;
+    $('#rack-results').replaceChildren();
+    $('#rack-tools').hidden = true;
+    $('#budget').hidden = true;
+    $('#step-report').hidden = true;
+  }
   $('#lines-key').hidden = state.rack.length < 2;
+}
+
+function clearResults(options) {
+  resetResults(options);
+  $('#step-result').hidden = false;
   $('#step-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// Drops every result and hides the area, for example when her photo changes.
+function forgetResults() {
+  resetResults();
+  $('#step-result').hidden = true;
+  $('#sample-save').disabled = true;
+}
+
+// A piece left the rack: its result goes too, so the ranking never counts something she removed.
+function forgetPiece(garment) {
+  if (state.single?.garment === garment) forgetResults();
+  if (!state.results) return;
+  state.results.items = state.results.items.filter((i) => i.garment !== garment);
+  if (!state.results.items.length) forgetResults();
 }
 
 async function runTryOn() {
   if (state.busy) return;
+  const piece = selectedPiece();
+  if (!piece) return;
+  // A saved sample costs nothing, so it shows every piece. Otherwise one press runs one piece.
+  const several = state.rack.length > 1;
+  const addToComparison = several && !state.sample;
+  if (addToComparison && tryOnNow().blocked) return;
   state.busy = true;
   updateTryButton();
-  clearResults();
+  if (addToComparison) adoptSingleResult(); // a piece tried on alone earlier joins the comparison
+  clearResults({ keepComparison: addToComparison });
   try {
-    if (state.rack.length > 1) await runRack([...state.rack], state.person);
-    else await runSingle(state.rack[0], state.person);
+    if (state.sample) await (several ? runRack([...state.rack], state.person) : runSingle(state.rack[0], state.person));
+    else if (several) await runRackPiece(piece, state.person);
+    else await runSingle(piece, state.person);
   } finally {
     stopProgress();
     state.busy = false;
@@ -546,8 +613,10 @@ async function runSingle(garment, base) {
   }
 }
 
-// ---------- Rack: several garments at once ----------
-// No automatic retry here, so the cost is always one credit per piece. She can retry a hidden one.
+// ---------- Rack: several pieces ----------
+// Only a saved sample runs every piece at once, because a sample costs nothing. A real try-on runs one
+// piece per press (runRackPiece), with no automatic retry, so a press costs exactly one credit and she
+// decides whether a hidden piece is worth another.
 async function runRack(garments, base) {
   const t0 = performance.now();
   state.results = { base, items: garments.map((garment, index) => ({ garment, index, status: 'rendering' })) };
@@ -555,6 +624,44 @@ async function runRack(garments, base) {
   renderRack();
   await Promise.all(state.results.items.map((item) => runRackItem(item, base, 1)));
   renderRackSummary(state.results.items, performance.now() - t0);
+}
+
+// The pieces tried so far with this photo. A new photo starts a new comparison.
+function comparison(base) {
+  if (!state.results || state.results.base !== base) state.results = { base, items: [] };
+  return state.results;
+}
+
+// A piece tried on alone (one piece on the rack) joins the comparison once a second piece arrives.
+function adoptSingleResult() {
+  const earlier = state.single;
+  if (!earlier || !state.person || !state.rack.includes(earlier.garment)) return;
+  const { items } = comparison(state.person);
+  if (!items.some((i) => i.garment === earlier.garment)) {
+    items.push({ garment: earlier.garment, index: state.rack.indexOf(earlier.garment), status: 'done', run: earlier.run, error: null, retried: earlier.run.attempt > 1 });
+  }
+  state.single = null;
+}
+
+// One press, one piece, one credit. The result is added to the cards of the pieces tried before.
+async function runRackPiece(garment, base) {
+  const t0 = performance.now();
+  const { items } = comparison(base);
+  let item = items.find((i) => i.garment === garment);
+  if (item) Object.assign(item, { status: 'rendering', run: null, error: null, retried: false }); // it failed to finish last time
+  else {
+    item = { garment, index: state.rack.indexOf(garment), status: 'rendering' };
+    items.push(item);
+  }
+  startProgress(`Trying on ${garmentName(garment)}…`);
+  renderRack();
+  await runRackItem(item, base, 1);
+  const res = item.run?.res;
+  const spent = item.error ? 'It did not finish, so you can try it again.'
+    : res.mode === 'mock' ? 'Mock mode, so no credit was used.'
+      : res.cached ? 'Cached, no credit used.' : 'That used one credit.';
+  $('#rack-summary').textContent = `${garmentName(garment)} took ${sec(performance.now() - t0)}, shape check included. ${spent} `
+    + `${items.filter((i) => i.status === 'done' && !i.error).length} of ${state.rack.length} pieces tried so far. Each piece you try next uses one more credit.`;
 }
 
 async function runRackItem(item, base, attempt) {
@@ -599,11 +706,12 @@ function renderRack() {
   const waiting = items.filter((i) => i.status !== 'done');
   const ranked = rankRack(items.filter((i) => i.status === 'done').map(resultEntry), $('#priority').value);
   const final = !waiting.length; // places mean nothing until every piece is back
-  $('#rack-tools').hidden = $('#budget').hidden = !final;
-  $('#rack-why').textContent = (final && explainBest(ranked, $('#priority').value)) || '';
-  if (final) renderReportFor(ranked, renderBudget(ranked));
+  const compare = final && ranked.length > 1; // and nothing until two pieces can be compared
+  $('#rack-tools').hidden = $('#budget').hidden = !compare;
+  $('#rack-why').textContent = (compare && explainBest(ranked, $('#priority').value)) || '';
+  if (final) renderReportFor(ranked, compare ? renderBudget(ranked) : null);
   $('#rack-results').replaceChildren(
-    ...ranked.map((r) => rackCard(r, final)),
+    ...ranked.map((r) => rackCard(r, compare)),
     ...waiting.map((item) => el('li', { class: 'rack-card' },
       el('div', { class: 'wait' }, el('div', { class: 'spinner', 'aria-hidden': 'true' }),
         item.status === 'checking' ? 'Checking your shape was kept…' : 'Making the try-on…'),
