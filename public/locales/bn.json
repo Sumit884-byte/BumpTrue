@@ -239,5 +239,21 @@
   "Add a garment photo.": "পোশাকের একটি ছবি যোগ করুন।",
   "Connecting to the try-on server…": "ট্রাই-অন সার্ভারের সঙ্গে সংযোগ হচ্ছে…",
   "Uses one try-on credit. If the shape check fails we try once more.": "একটি ট্রাই-অন ক্রেডিট লাগে। গড়ন যাচাইয়ে ব্যর্থ হলে আমরা আরেকবার চেষ্টা করি।",
-  "Rendering is optional. In step 2, Try it on tries one piece at a time, and each one uses one credit.": "রেন্ডার করা ঐচ্ছিক। ধাপ 2-এ পরে দেখুন একবারে একটি পোশাক দেখে, আর প্রতিটির জন্য একটি ক্রেডিট লাগে।"
+  "Rendering is optional. In step 2, Try it on tries one piece at a time, and each one uses one credit.": "রেন্ডার করা ঐচ্ছিক। ধাপ 2-এ পরে দেখুন একবারে একটি পোশাক দেখে, আর প্রতিটির জন্য একটি ক্রেডিট লাগে।",
+  "No tape measure? Estimate from your photos": "মাপার ফিতা নেই? আপনার ছবি থেকে অনুমান করুন",
+  "A photo has no scale of its own, so we need something of known size: your height, a sheet of paper in the photo, or both. This runs in your browser, uploads nothing and uses no credits.": "ছবির নিজের কোনো স্কেল থাকে না, তাই জানা মাপের কিছু দরকার: আপনার উচ্চতা, ছবিতে একটি কাগজ, অথবা দুটোই। এটি আপনার ব্রাউজারে চলে, কিছুই আপলোড করে না এবং কোনো ক্রেডিট খরচ করে না।",
+  "Your height in cm": "আপনার উচ্চতা (সেমি)",
+  "e.g. 165": "যেমন 165",
+  "Paper in the photo": "ছবিতে কাগজ",
+  "No paper": "কাগজ নেই",
+  "A4": "A4",
+  "US Letter": "US Letter",
+  "Where the paper is": "কাগজটি কোথায়",
+  "Held flat against my body": "আমার শরীরের সঙ্গে সোজা করে ধরা",
+  "On the wall behind me": "আমার পেছনের দেয়ালে",
+  "From your back to the wall, in cm": "আপনার পিঠ থেকে দেয়াল পর্যন্ত (সেমি)",
+  "Clothes in the photos": "ছবিতে পরা পোশাক",
+  "Fitted": "গায়ে লাগা",
+  "Loose": "ঢিলা",
+  "A separate photo for measuring (optional)": "মাপার জন্য আলাদা ছবি (ঐচ্ছিক)"
 }

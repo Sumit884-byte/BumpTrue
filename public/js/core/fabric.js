@@ -12,7 +12,8 @@ export function normalizeProfile(profile = {}) {
     source: ['user', 'product', 'image-estimate', 'unknown'].includes(p.source) ? p.source : 'unknown',
     verified: !!p.verified,
     stretch: ['low', 'medium', 'high'].includes(p.stretch) ? p.stretch : 'unknown',
-    stretchAllowanceCm: Number.isFinite(Number(p.stretchAllowanceCm)) && Number(p.stretchAllowanceCm) >= 0
+    // null and '' mean "not given". Number() turns both into 0, which would cancel the chart's allowance.
+    stretchAllowanceCm: p.stretchAllowanceCm != null && p.stretchAllowanceCm !== '' && Number(p.stretchAllowanceCm) >= 0
       ? Number(p.stretchAllowanceCm) : null,
     length: LENGTHS.includes(p.length) ? p.length : 'unknown',
     fabricWeight: ['light', 'medium', 'heavy'].includes(p.fabricWeight) ? p.fabricWeight : 'unknown',

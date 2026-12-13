@@ -239,5 +239,21 @@
   "Add a garment photo.": "कपड़े की फ़ोटो जोड़ें।",
   "Connecting to the try-on server…": "ट्राई-ऑन सर्वर से जुड़ रहे हैं…",
   "Uses one try-on credit. If the shape check fails we try once more.": "एक ट्राई-ऑन क्रेडिट लगता है। अगर बनावट की जाँच विफल हो, तो हम एक बार फिर कोशिश करते हैं।",
-  "Rendering is optional. In step 2, Try it on tries one piece at a time, and each one uses one credit.": "रेंडर करना वैकल्पिक है। चरण 2 में आज़माएँ एक बार में एक कपड़ा आज़माता है, और हर एक पर एक क्रेडिट लगता है।"
+  "Rendering is optional. In step 2, Try it on tries one piece at a time, and each one uses one credit.": "रेंडर करना वैकल्पिक है। चरण 2 में आज़माएँ एक बार में एक कपड़ा आज़माता है, और हर एक पर एक क्रेडिट लगता है।",
+  "No tape measure? Estimate from your photos": "नापने का फ़ीता नहीं है? अपनी फ़ोटो से अनुमान लगाएँ",
+  "A photo has no scale of its own, so we need something of known size: your height, a sheet of paper in the photo, or both. This runs in your browser, uploads nothing and uses no credits.": "फ़ोटो का अपना कोई पैमाना नहीं होता, इसलिए हमें किसी ज्ञात माप की चीज़ चाहिए: आपकी लंबाई, फ़ोटो में काग़ज़ की एक शीट, या दोनों। यह आपके ब्राउज़र में चलता है, कुछ भी अपलोड नहीं करता और कोई क्रेडिट नहीं लेता।",
+  "Your height in cm": "आपकी लंबाई (सेमी में)",
+  "e.g. 165": "जैसे 165",
+  "Paper in the photo": "फ़ोटो में काग़ज़",
+  "No paper": "काग़ज़ नहीं है",
+  "A4": "A4",
+  "US Letter": "US Letter",
+  "Where the paper is": "काग़ज़ कहाँ है",
+  "Held flat against my body": "मेरे शरीर से सटाकर सीधा पकड़ा हुआ",
+  "On the wall behind me": "मेरे पीछे दीवार पर",
+  "From your back to the wall, in cm": "आपकी पीठ से दीवार तक (सेमी में)",
+  "Clothes in the photos": "फ़ोटो में पहने कपड़े",
+  "Fitted": "फ़िटिंग वाले",
+  "Loose": "ढीले",
+  "A separate photo for measuring (optional)": "नापने के लिए अलग फ़ोटो (वैकल्पिक)"
 }

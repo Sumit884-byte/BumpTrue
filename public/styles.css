@@ -289,7 +289,7 @@ dialog :is(.slide, .map) canvas { max-height: calc(100vh - 230px); }
 /* Phase 3: side profile, verification, fidelity and personalization */
 .side-photo { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .side-photo .drop { min-height: 140px; margin-bottom: 8px; }
-.history { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: .8em 0; }
+.history { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: .8em 0; }
 .history .btn { font-size: .85rem; padding: .5em .9em; }
 .history .hint { flex-basis: 100%; margin: 0; }
 .verification, .fidelity { margin: 10px 0; font-size: .92rem; }
@@ -377,3 +377,30 @@ details.manual > summary { cursor: pointer; font-weight: 700; color: var(--brand
 .rack-item.selected { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
 .rack-pick { grid-column: 1 / -1; display: flex; align-items: center; gap: .5em; font-size: .9rem; font-weight: 600; cursor: pointer; }
 .rack-pick input { width: 1.1em; height: 1.1em; accent-color: var(--brand); margin: 0; }
+
+/* Measuring from photos */
+.measure { border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin: 12px 0 18px; }
+.measure > summary { cursor: pointer; font-weight: 700; color: var(--brand); }
+.measure[open] > summary { margin-bottom: 8px; }
+.measure .status.bad { color: var(--bad); }
+.corner-stage { position: relative; display: table; max-width: 100%; line-height: 0; margin-bottom: 12px; }
+.corner-stage > canvas:first-child { max-width: 100%; max-height: 70vh; border-radius: 10px; }
+.corner { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; padding: 0; border: 0; background: none; cursor: grab; touch-action: none; }
+.corner::before { content: ""; position: absolute; inset: 13px; border: 3px solid #f7cf47; border-radius: 50%; box-shadow: 0 0 0 2px rgba(0, 0, 0, .65); }
+.corner:focus-visible { outline: 3px solid var(--brand); outline-offset: -4px; border-radius: 50%; }
+.corner-lens { position: absolute; top: 8px; right: 8px; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); pointer-events: none; }
+.corner-lens.left { right: auto; left: 8px; }
+.measure-out { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 24px; align-items: start; }
+.measures { width: 100%; border-collapse: collapse; margin: 0 0 18px; font-size: .93rem; font-variant-numeric: tabular-nums; }
+.measures caption { text-align: left; font-weight: 700; padding-bottom: .3em; }
+.measures :is(th, td) { text-align: left; padding: .45em .6em .45em 0; border-bottom: 1px solid var(--line); }
+.measures thead th { color: var(--muted); font-size: .82rem; }
+.measures tbody th { font-weight: 400; }
+.measures td:nth-child(2) { font-weight: 700; }
+.certainty.good { color: var(--ok); }
+.certainty.fair, .certainty.rough { color: var(--warn); }
+.slice-model { display: block; width: 100%; max-width: 260px; height: auto; margin: 0 auto; }
+.slices input { width: 100%; accent-color: var(--brand); }
+.estimate-note { border-left: 4px solid var(--tape); padding: 2px 0 2px 14px; margin: 12px 0; font-size: .95rem; }
+.estimate-note :is(p, ul) { margin: .2em 0; }
+@media (max-width: 720px) { .measure-out { grid-template-columns: minmax(0, 1fr); } .measures { font-size: .86rem; } }

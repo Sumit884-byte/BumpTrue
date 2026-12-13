@@ -17,7 +17,7 @@
  * Change CACHE_VERSION whenever the list of files below changes (tests/pwa.test.js checks the list).
  */
 const CACHE_PREFIX = 'bumptrue-shell-';
-const CACHE_VERSION = 'v4.0.0';
+const CACHE_VERSION = 'v4.1.0';
 const CACHE = CACHE_PREFIX + CACHE_VERSION;
 const NETWORK_TIMEOUT_MS = 3500;
 
@@ -45,6 +45,7 @@ const SHELL = [
   'js/sim.js',
   'js/storage.js',
   'js/vision.js',
+  'js/core/camera.js',
   'js/core/capsule.js',
   'js/core/catalog.js',
   'js/core/charts.js',
@@ -55,6 +56,7 @@ const SHELL = [
   'js/core/fabric.js',
   'js/core/garment.js',
   'js/core/heatmap.js',
+  'js/core/measure.js',
   'js/core/nursing.js',
   'js/core/outfits.js',
   'js/core/personalization.js',
@@ -62,6 +64,7 @@ const SHELL = [
   'js/core/profile.js',
   'js/core/rack.js',
   'js/core/shape.js',
+  'js/core/sheet.js',
   'js/core/shopping.js',
   'js/core/sizes.js',
   'js/core/taxonomy.js',
@@ -71,9 +74,12 @@ const SHELL = [
   'js/core/wardrobe.js',
   'js/ui/charts-ui.js',
   'js/ui/common.js',
+  'js/ui/corners.js',
   'js/ui/dom.js',
+  'js/ui/measure-ui.js',
   'js/ui/report.js',
   'js/ui/shop-ui.js',
+  'js/ui/slices.js',
   'js/ui/tape.js',
   'js/ui/viewer.js',
   'js/ui/wardrobe-ui.js',
