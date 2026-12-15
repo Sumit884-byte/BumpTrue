@@ -9,7 +9,7 @@ Built for HackTheFashion Global'26 (track: Fashion for Everyone) on the Clothsy 
 
 1. **Consent and privacy.** The shopper confirms she is an adult and agrees to her photo being used. Photos are held in server memory only for the session (30 min at most) and deleted when she presses *End session*. No due date or pregnancy data reaches the server.
 2. **Photo check (in the browser).** MediaPipe Pose checks for one person, head to hips in frame, a front-facing pose, a visible torso, lighting and sharpness. A bad photo is blocked before any credit is spent, with a plain fix ("Step back so your head, bump and hips are all in the photo"). Feet are optional: most maternity photos are cropped at the thigh or knee, so without feet the app checks bump and hips and says it can't check height.
-3. **Rack mode.** Add up to 4 pieces. *Try it on* runs **one piece at a time**, the one she added or picked last, so a press costs one credit however many pieces are on the rack. Each piece she tries joins the comparison: they are ranked by shape first (a preview that changed her is never the best pick), then by how long the size will last. After shape, she can rank by how long it lasts, cost per wear or price. With several pieces on the rack there is no automatic retry: she decides whether a hidden piece is worth another credit. A piece that already has a result cannot be run again by accident.
+3. **Rack mode.** Add up to 4 pieces. *Try it on* runs **one piece at a time**, the one she added or picked last, so a press costs one credit however many pieces are on the rack. Each piece she tries joins the comparison: they are ranked by shape first (a preview that changed her is never the best pick), then by how long the size will last. After shape, she can rank by how long it lasts, cost per wear or price. *Try all* runs every untried piece in parallel and says what it costs first (one credit each). With several pieces on the rack there is no automatic retry: she decides whether a hidden piece is worth another credit. A piece that already has a result cannot be run again by accident.
 4. **Try-on.** The server calls Clothsy. The API key never reaches the browser. Every call is timed (upload, render, download).
 5. **Shape check.** The app measures her photo and the result with pose landmarks plus a person mask, and compares:
    - bump width (widest row of the lower torso)
@@ -32,7 +32,7 @@ Requires Node.js 22.9 or later. There are no npm dependencies.
 ```bash
 cp .env.example .env        # optional: add CLOTHSY_API_KEY for live try-ons
 npm start                   # downloads the body model once, then http://localhost:3000
-npm test                    # 154 unit and server tests
+npm test                    # 172 unit and server tests
 npm run check               # every page id and reference resolves, every file parses
 npm run i18n                # how much of the page the Hindi and Bengali packs cover
 npm run bench               # timings for the Phase 3 browser logic (synthetic images)
@@ -65,6 +65,16 @@ A saved run lets people see the whole flow without a photo, a credit or a runnin
 2. Put the file at `public/sample/rack.json`, fill in its `credit` field if the photo needs attribution, and set `window.BUMPTRUE_SAMPLE = 'sample/rack.json'` in `public/config.js`.
 
 The page then offers *See a sample rack* and says whether the images are real Clothsy results or mock ones. No sample is included yet.
+
+## Phase 2: measurements from a photo
+
+Without a tape measure, the size planner can estimate bust, under-bump and bump from the front photo and the optional side photo. This runs in the browser, uploads nothing and uses no credits.
+
+A photo has no scale, so the shopper types her height, puts a sheet of A4 or US Letter paper in the photo, or does both. The app finds the paper, she checks its four corners, and their perspective gives the distance and tilt. It then corrects for her standing in front of the wall, or behind the paper she holds. If height and paper disagree by more than 8%, it refuses and says what to check.
+
+Width comes from the front photo and depth from the side photo. With only a front photo it shows widths and no circumferences. Every estimate has a likely range, and the planner says whether the size to buy changes within that range. If it does, it tells her to use a tape.
+
+The geometry is tested on synthetic bodies of known size. It has not been compared with a tape on real people, so there is no accuracy figure yet. [`docs/phase-2.md`](docs/phase-2.md) explains the method, the cases where it gives no number, and how to run that comparison.
 
 ## Phase 3: advanced verification
 
@@ -128,6 +138,8 @@ size planner (pure JS, local only)
 | `public/js/core/classify.js` | Local garment-type heuristic (pure, tested) |
 | `public/js/core/fabric.js` | Fabric profile and stretch handling (pure, tested) |
 | `public/js/core/personalization.js` | Robust personal growth model (pure, tested) |
+| `public/js/core/{camera,sheet,measure}.js` | Lens and perspective, finding the paper, body estimates with ranges (pure, tested) |
+| `public/js/ui/{measure-ui,corners,slices}.js` | The measuring panel, the corner markers and the slice model |
 | `public/js/workers/garment-worker.js` | Runs garment analysis off the main thread |
 | `public/js/core/{csv,units,charts}.js` | CSV reading, size conversions, size chart import, validation and comparison (pure, tested) |
 | `public/js/core/{catalog,shopping}.js` | Catalog CSV import and the shopping list (pure, tested) |
@@ -176,7 +188,7 @@ The last two rows are the honest limit: from the front, a bump mostly sticks out
 
 `POST /images` (multipart `file`) ×2 → `POST /tryons` `{ personImageId, garmentImageId, title, consent: true }` with an `Idempotency-Key` → poll `GET /tryons/{id}` every 2.5 s (timeout 150 s) → download `resultUrl`. The idempotency key is a hash of the session, the images and the attempt number, so a network retry never charges twice. Results are cached per session, so re-checking costs nothing.
 
-For a rack, each press runs one piece, and the try-ons share one upload: image ids are kept per session by content hash, so her photo goes to Clothsy once however many pieces she tries. Starts go through a queue that respects the limit of 12 a minute across all sessions. Ending the session drops the ids too. Only a saved sample runs every piece at once, and it costs nothing.
+For a rack, *Try it on* runs one piece and *Try all* runs the rest in parallel. The try-ons share one upload: image ids are kept per session by content hash, so her photo goes to Clothsy once however many pieces she tries. Starts go through a queue that respects the limit of 12 a minute across all sessions. Ending the session drops the ids too.
 
 ## Honest limits
 

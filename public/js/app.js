@@ -4,6 +4,7 @@ import {
   terminateGarmentWorker,
 } from './vision.js';
 import { photoChecks } from './core/photo.js';
+import { readFocal35 } from './core/camera.js';
 import { compareShape, chooseLegRef } from './core/shape.js';
 import { sidePhotoChecks, compareSideProfiles, sideSummary } from './core/profile.js';
 import { verifyBody, VERDICT_LABEL, confidenceText } from './core/verification.js';
@@ -22,6 +23,7 @@ import { $, el } from './ui/dom.js';
 import { buildViewer } from './ui/viewer.js';
 import { renderTape } from './ui/tape.js';
 import { renderReport } from './ui/report.js';
+import { initMeasure } from './ui/measure-ui.js';
 
 const newSessionId = () => (crypto.randomUUID ? crypto.randomUUID()
   : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''));
@@ -42,7 +44,7 @@ function storedHistory() {
 const state = {
   sessionId: newSessionId(),
   status: null,
-  person: null, // { canvas, analysis }
+  person: null, // { canvas, analysis, focal35 }
   side: null, // { canvas, analysis, profile }, browser-only
   sideResult: null, // optional local test result
   rack: [], // [{ dataUrl, title, type, stretch, price, perWeek, profile, classification, features, sample? }]
@@ -51,6 +53,7 @@ const state = {
   single: null, // { garment, run } after a one-piece try-on
   sample: null, // set while a saved sample run is shown
   chart: null,
+  estimates: {}, // planner fields filled from photos, as { low, value, high }, until she types her own number
   busy: false,
   growthMode: 'high',
   history: storedHistory(),
@@ -122,6 +125,18 @@ function renderChecks(list, checks) {
   say(checks.map((c) => c.message).join(' ')); // the photo checks, read out for screen reader users
 }
 
+// The lens, when a JPEG says which one. It is at the start of the file, so there is no need to read it all.
+const focalOf = async (file) => readFocal35(await file.slice(0, 256 * 1024).arrayBuffer());
+
+// A photo used only for measuring. It has to pass the same checks and never leaves the browser.
+async function readMeasurePhoto(file) {
+  const canvas = await fileToCanvas(file);
+  const analysis = await analyze(canvas);
+  const { ok, checks } = photoChecks(analysis.poses, imageStats(canvas));
+  if (!ok) throw new Error(checks.find((c) => !c.ok && c.level === 'block').message);
+  return { canvas, analysis, focal35: await focalOf(file) };
+}
+
 async function onPersonFile(file) {
   state.person = null;
   forgetResults(); // earlier previews were made on the old photo, so they cannot be compared with new ones
@@ -146,12 +161,13 @@ async function onPersonFile(file) {
     }
     renderChecks(list, result.checks);
     showPreview(canvas, measure && drawWithLines(canvas, measure, analysis.masks[0].width));
-    if (result.ok) state.person = { canvas, analysis };
+    if (result.ok) state.person = { canvas, analysis, focal35: await focalOf(file) };
   } catch (err) {
     hideModelStatus();
     renderChecks(list, [{ ok: false, level: 'block', message: err.message || 'Could not read that photo.' }]);
   }
   updateTryButton();
+  measure.refresh();
 }
 
 function showPreview(canvas, withLines) {
@@ -195,6 +211,7 @@ async function onSideFile(file) {
     }
     state.side = { canvas, analysis, profile };
     $('#side-summary').textContent = sideSummary(profile);
+    measure.refresh();
   } catch (err) {
     hideModelStatus();
     renderChecks($('#side-checks'), [{ ok: false, level: 'block', message: err.message || 'Could not read that side photo.' }]);
@@ -409,12 +426,24 @@ function showHint(...parts) {
   $('#tryon-hint').replaceChildren(...parts.map((p) => (p.name ? el('b', {}, p.name) : p)));
 }
 
+// Pieces a Try all press would run: every one without a finished result.
+const untried = () => {
+  const done = new Set(state.results?.items.filter((i) => i.status === 'done' && !i.error).map((i) => i.garment));
+  if (state.single) done.add(state.single.garment);
+  return state.rack.filter((g) => !done.has(g));
+};
+
 function updateTryButton() {
   const n = state.rack.length;
   const plan = tryOnNow();
   const ready = state.status && state.person && plan.target && !plan.blocked && !state.busy;
   $('#tryon-go').disabled = !ready;
   $('#tryon-go').textContent = 'Try it on';
+  const left = untried().length;
+  const all = $('#tryon-all');
+  all.hidden = n < 2 || left < 2 || !!state.sample;
+  all.disabled = !state.status || !state.person || state.busy;
+  all.textContent = `Try all ${left} at once (${left} credits)`;
   if (state.busy) showHint('Working…');
   else if (!state.person) showHint('Add a photo that passes the check.');
   else if (!n) showHint('Add a garment photo.');
@@ -564,6 +593,36 @@ function forgetPiece(garment) {
   if (!state.results) return;
   state.results.items = state.results.items.filter((i) => i.garment !== garment);
   if (!state.results.items.length) forgetResults();
+}
+
+// Every piece without a result, in parallel. One credit each, which the button says before she presses it.
+async function runAll() {
+  const pieces = untried();
+  if (state.busy || !state.person || pieces.length < 2) return;
+  state.busy = true;
+  updateTryButton();
+  adoptSingleResult();
+  clearResults({ keepComparison: true });
+  const t0 = performance.now();
+  try {
+    const { items, base } = comparison(state.person);
+    const fresh = pieces.map((garment) => {
+      const item = items.find((i) => i.garment === garment) || { garment };
+      if (!items.includes(item)) items.push(item);
+      return Object.assign(item, { index: state.rack.indexOf(garment), status: 'rendering', run: null, error: null, retried: false });
+    });
+    startProgress(`Trying on ${fresh.length} pieces at once…`);
+    renderRack();
+    await Promise.all(fresh.map((item) => runRackItem(item, base, 1)));
+    renderRackSummary(fresh, performance.now() - t0);
+  } finally {
+    stopProgress();
+    state.busy = false;
+    updateTryButton();
+    renderRack();
+    $('#sample-save').disabled = !state.results;
+    loadStatus();
+  }
 }
 
 async function runTryOn() {
@@ -982,6 +1041,47 @@ function planDetail(plan) {
   return kids;
 }
 
+// ---------- Measurements estimated from photos ----------
+const measure = initMeasure({
+  getPhoto: () => state.person,
+  getSide: () => state.side?.profile || null,
+  readPhoto: readMeasurePhoto,
+  use(around) {
+    const form = $('#size-form').elements;
+    state.estimates = {};
+    for (const [key, e] of Object.entries(around)) {
+      form[key].value = Math.round(e.value);
+      state.estimates[key] = e;
+    }
+    renderPlan();
+    $('#size-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
+});
+
+// What the uncertainty means for the decision she has to make: does the size change within the range?
+function renderEstimateNote() {
+  const note = $('#estimate-note');
+  const used = Object.keys(state.estimates);
+  note.hidden = !used.length;
+  if (!used.length) return;
+  const at = (end) => Object.fromEntries(used.map((k) => [k, state.estimates[k][end]]));
+  const sizes = (g, end) => {
+    const p = planSizes({ ...readForm(), ...at(end), ...(g && { garment: g.type, stretch: g.stretch, profile: g.profile }), growthRate: state.growthMode, history: state.history }, state.chart);
+    return (p.later || null)?.label ?? null;
+  };
+  const lines = (state.rack.length ? state.rack : [null]).map((g) => {
+    const [low, high] = [sizes(g, 'low'), sizes(g, 'high')];
+    const name = g ? `${garmentName(g)}: ` : '';
+    if (!low && !high) return `${name}above this chart across the whole range. Look for the brand's extended sizes.`;
+    return low === high
+      ? `${name}${low} across the whole range, so the estimate is good enough to choose.`
+      : `${name}between ${low ?? 'a size above this chart'} and ${high ?? 'a size above this chart'}. Measure with a tape before you buy.`;
+  });
+  note.replaceChildren(
+    el('p', {}, el('b', {}, 'These measurements are estimates from your photos.'), ' The size to buy:'),
+    el('ul', {}, ...lines.map((l) => el('li', {}, l))));
+}
+
 function saveHistory() {
   try {
     if (state.persistHistory) localStorage.setItem(HISTORY_KEY, JSON.stringify(state.history));
@@ -990,6 +1090,10 @@ function saveHistory() {
 }
 
 function addHistory() {
+  if (Object.keys(state.estimates).length) {
+    $('#history-summary').textContent = 'These are estimates from photos. Saved week after week, their error would look like growth, so only tape measurements can be remembered.';
+    return;
+  }
   const form = readForm();
   const entry = {
     week: Number(form.week),
@@ -1039,6 +1143,7 @@ function renderPlan() {
     ? rack.filter((g) => { const p = planFor(g); return p.mode !== 'measured' || !p.now; }).map((g) => el('div', { class: 'plan-row' }, el('b', {}, garmentName(g)), planFor(g).headline))
     : planDetail(rack.length ? planFor(rack[0]) : planSizes({ ...input, growthRate: state.growthMode, history: state.history }, state.chart))));
   renderWeeks(input, weekNow);
+  renderEstimateNote();
   renderHistorySummary();
   const leastStretch = ['none', 'some', 'high'].find((v) => rack.some((g) => g.stretch === v));
   renderLimits({ stretch: leastStretch || input.stretch });
@@ -1252,7 +1357,11 @@ $('#garment-file').addEventListener('change', (e) => {
   if (files.length) onGarmentFiles(files);
 });
 $('#tryon-go').addEventListener('click', runTryOn);
-$('#size-form').addEventListener('input', renderPlan);
+$('#tryon-all').addEventListener('click', runAll);
+$('#size-form').addEventListener('input', (e) => {
+  delete state.estimates[e.target.name]; // her own number replaces the estimate
+  renderPlan();
+});
 $('#end-session').addEventListener('click', endSession);
 window.addEventListener('pagehide', () => {
   navigator.sendBeacon?.(api(`session/end?sid=${encodeURIComponent(state.sessionId)}`));

@@ -115,6 +115,7 @@
         </div>
         <div class="actions">
           <button id="tryon-go" class="btn" disabled>Try it on</button>
+          <button id="tryon-all" class="btn ghost" type="button" hidden></button>
           <span id="tryon-hint" class="hint">Add a photo that passes the check, and a garment.</span>
         </div>
         <details id="dev-panel" class="dev" hidden>
@@ -187,6 +188,33 @@
       <section class="card" id="step-size">
         <h2><span class="num">4</span> Which size will still fit later?</h2>
         <p class="hint">Measured in centimetres. Everything here stays in your browser.</p>
+        <details id="measure" class="measure">
+          <summary>No tape measure? Estimate from your photos</summary>
+          <p class="hint">A photo has no scale of its own, so we need something of known size: your height, a sheet of paper in the photo, or both. This runs in your browser, uploads nothing and uses no credits.</p>
+          <div class="grid">
+            <label class="field">Your height in cm
+              <input id="m-height" type="number" min="120" max="220" step="0.5" inputmode="decimal" placeholder="e.g. 165">
+            </label>
+            <label class="field">Paper in the photo
+              <select id="m-sheet"><option value="">No paper</option><option value="a4">A4</option><option value="letter">US Letter</option></select>
+            </label>
+            <label class="field" id="m-place-wrap" hidden>Where the paper is
+              <select id="m-place"><option value="body">Held flat against my body</option><option value="wall">On the wall behind me</option></select>
+            </label>
+            <label class="field" id="m-gap-wrap" hidden>From your back to the wall, in cm
+              <input id="m-gap" type="number" min="0" max="200" step="1" value="0" inputmode="numeric">
+            </label>
+            <label class="field">Clothes in the photos
+              <select id="m-clothes"><option value="fitted">Fitted</option><option value="loose">Loose</option></select>
+            </label>
+            <label class="field">A separate photo for measuring (optional)
+              <input id="m-photo" type="file" accept="image/jpeg,image/png,image/webp">
+            </label>
+          </div>
+          <div id="m-corners" class="corners" hidden></div>
+          <p id="m-status" class="status" aria-live="polite"></p>
+          <div id="m-result"></div>
+        </details>
         <form id="size-form" class="grid" autocomplete="off">
           <label class="field">Pre-pregnancy size (UK)
             <select name="prePregnancy">
@@ -251,6 +279,7 @@
           </div>
         </form>
         <div id="size-result" class="size-result" aria-live="polite"></div>
+        <div id="estimate-note" class="estimate-note" hidden></div>
         <p class="hint" id="chart-note"></p>
       </section>
 
